@@ -139,7 +139,7 @@ const columns = [
   { key: "actual_delivery_date", label: "ACTUAL DELIVERY DATE", minWidth: 140 },
   { key: "delivery_status", label: "SHIPMENT STATUS", minWidth: 130, render: (r) => <StatusBadge raw={r.delivery_status} /> },
   { key: "ewb_no", label: "EWB NO", minWidth: 160 },
-  { key: "ewb_date", label: "EWB DATE", minWidth: 140 },
+  { key: "ewb_date", label: "EWB EXP DATE", minWidth: 140 },
   { key: "delivery_tat_days", label: "DELIVERY TAT DAY", minWidth: 120 },
   { key: "delay_responsible", label: "DELAY FOR RESPONSIBLE", minWidth: 160 },
   { key: "docket_remark", label: "REMARK", minWidth: 140 },

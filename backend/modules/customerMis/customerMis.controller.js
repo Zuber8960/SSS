@@ -131,7 +131,7 @@ function buildMisQuery(filters = {}, tenant_id = null) {
               SELECT DISTINCT ON (raw.ewb_no) raw.ewb_no, raw.ewb_date
                 FROM (
                   SELECT TRIM(part) AS ewb_no,
-                         COALESCE(e.ewb_date, h."EWB_DATE") AS ewb_date,
+                         COALESCE(e.ewb_valid_upto, h."EWB_VALID_UPTO") AS ewb_date,
                          0 AS src
                     FROM sss.sst_docket_ewb e
                     CROSS JOIN LATERAL regexp_split_to_table(e.ewb_no, '[, ]+') AS part
@@ -139,7 +139,7 @@ function buildMisQuery(filters = {}, tenant_id = null) {
                    WHERE e.docket_no = d.docket_no
                      AND NULLIF(TRIM(part), '') IS NOT NULL
                   UNION ALL
-                  SELECT TRIM(part) AS ewb_no, h."EWB_DATE" AS ewb_date, 1 AS src
+                  SELECT TRIM(part) AS ewb_no, h."EWB_VALID_UPTO" AS ewb_date, 1 AS src
                     FROM sss.sst_docket_inv inv
                     CROSS JOIN LATERAL regexp_split_to_table(inv.ewb_no, '[, ]+') AS part
                     LEFT JOIN sss.sst_ewb_hdr h ON h."EWB_NO"::text = TRIM(part)
