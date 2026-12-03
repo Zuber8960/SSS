@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo } from "react";
+import { useState, useCallback, useMemo, useEffect } from "react";
 import { getTenantConfig, isLogipodTenant } from "../utils/tenantService";
 import { useMenuAccess } from "../utils/accessControl";
 import { Link, useLocation } from "react-router-dom";
@@ -8,6 +8,7 @@ import ListItemButton from "@mui/material/ListItemButton";
 import ListItemIcon from "@mui/material/ListItemIcon";
 import ListItemText from "@mui/material/ListItemText";
 import Collapse from "@mui/material/Collapse";
+import Dialog from "@mui/material/Dialog";
 import HomeIcon from "@mui/icons-material/Home";
 import ShieldIcon from "@mui/icons-material/Shield";
 import SecurityIcon from "@mui/icons-material/Security";
@@ -76,6 +77,21 @@ export default function Sidebar({ isMobileOpen, onToggleMobile }) {
     () => localStorage.getItem("sidebarCollapsed") === "true"
   );
   const [searchQuery, setSearchQuery] = useState("");
+  const [menuView, setMenuView] = useState(
+    () => (localStorage.getItem("menuView") === "modal" ? "modal" : "stacked")
+  );
+  const [modalSectionKey, setModalSectionKey] = useState(null);
+  const [narrow, setNarrow] = useState(
+    () => typeof window !== "undefined" && window.matchMedia("(max-width: 768px)").matches
+  );
+
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 768px)");
+    const apply = () => setNarrow(media.matches);
+    apply();
+    media.addEventListener("change", apply);
+    return () => media.removeEventListener("change", apply);
+  }, []);
 
   const isActive = (path) => pathname === path;
   // A section is "active" when the current path belongs to one of its children.
@@ -83,7 +99,7 @@ export default function Sidebar({ isMobileOpen, onToggleMobile }) {
   // Master Modules share route roots (/masters, /transaction).
   const isSectionActive = (section) =>
     section.children.some((child) => pathname === child.path || pathname.startsWith(`${child.path}/`));
-  const textVisible = !collapsed;
+  const textVisible = narrow || !collapsed;
   const isSearchActive = searchQuery.trim().length > 0;
 
   // ── Nav config ──────────────────────────────────────────────────────────────
@@ -295,6 +311,16 @@ export default function Sidebar({ isMobileOpen, onToggleMobile }) {
     setSearchQuery(e.target.value);
   }, []);
 
+  const chooseMenuView = (view) => {
+    setMenuView(view);
+    localStorage.setItem("menuView", view);
+    if (view !== "modal") setModalSectionKey(null);
+  };
+
+  useEffect(() => {
+    setModalSectionKey(null);
+  }, [pathname]);
+
   const toggleCollapsed = () => {
     setCollapsed((prev) => {
       const next = !prev;
@@ -303,9 +329,12 @@ export default function Sidebar({ isMobileOpen, onToggleMobile }) {
     });
   };
 
+  const modalMode = menuView === "modal" && !isSearchActive;
+  const modalSection = navSections.find((section) => section.key === modalSectionKey) || null;
+
   return (
     <>
-      <aside className={`sidebar${collapsed ? " collapsed" : ""}${isMobileOpen ? " mobileOpen" : ""}`} style={{ background: sidebarGradient }}>
+      <aside className={`sidebar${collapsed && !narrow ? " collapsed" : ""}${isMobileOpen ? " mobileOpen" : ""}`} style={{ background: sidebarGradient }}>
         <div className="sidebarHeader">
           {!collapsed && (
             <div className="sidebarLogoBlock">
@@ -332,6 +361,20 @@ export default function Sidebar({ isMobileOpen, onToggleMobile }) {
               {collapsed ? <ChevronRightIcon /> : <ChevronLeftIcon />}
             </button>
           {/* </Tooltip> */}
+        </div>
+
+        <div className="menuViewPick" role="radiogroup" aria-label="Menu view" style={{ display: textVisible ? "flex" : "none" }}>
+          {[["stacked", "Stacked"], ["modal", "Modal"]].map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              className={menuView === value ? "is-on" : ""}
+              aria-pressed={menuView === value}
+              onClick={() => chooseMenuView(value)}
+            >
+              {label}
+            </button>
+          ))}
         </div>
 
         {/* ── Search Bar ── */}
@@ -381,9 +424,11 @@ export default function Sidebar({ isMobileOpen, onToggleMobile }) {
 
           {/* Collapsible sections */}
           {navSections.map((section) => {
-            const expanded = isSearchActive
-              ? isSectionVisible(section)
-              : section.open;
+            const expanded = modalMode
+              ? false
+              : isSearchActive
+                ? isSectionVisible(section)
+                : section.open;
 
             return (
               <div key={section.key}>
@@ -391,8 +436,8 @@ export default function Sidebar({ isMobileOpen, onToggleMobile }) {
                   <>
                     <ListItem disablePadding>
                       <ListItemButton
-                        onClick={section.onToggle}
-                        className={`sidebarItem sidebarCollapseButton${isSectionActive(section) ? " sidebarItemActive" : ""}`}
+                        onClick={modalMode ? () => setModalSectionKey(section.key) : section.onToggle}
+                        className={`sidebarItem sidebarCollapseButton${isSectionActive(section) ? " sidebarItemActive" : ""}${modalMode && modalSectionKey === section.key ? " sidebarItemActive" : ""}`}
                       >
                         <ListItemIcon className="sidebarIcon">
                           {section.icon}
@@ -402,7 +447,7 @@ export default function Sidebar({ isMobileOpen, onToggleMobile }) {
                           style={{ display: textVisible ? "block" : "none" }}
                           primaryTypographyProps={{ style: { color: "#f8fafc" } }}
                         />
-                        {expanded ? <ExpandLess /> : <ExpandMore />}
+                        {modalMode ? null : expanded ? <ExpandLess /> : <ExpandMore />}
                       </ListItemButton>
                     </ListItem>
 
@@ -443,6 +488,36 @@ export default function Sidebar({ isMobileOpen, onToggleMobile }) {
         className={`sidebarOverlay${isMobileOpen ? " open" : ""}`}
         onClick={handleNavClick}
       />
+
+      <Dialog open={Boolean(modalSection)} onClose={() => setModalSectionKey(null)} fullWidth maxWidth="sm">
+        {modalSection && (
+          <div className="menuModal">
+            <div className="menuModal__head">
+              <span className="menuModal__mark">{modalSection.icon}</span>
+              <div>
+                <h2>{modalSection.label}</h2>
+                <p>Choose a page</p>
+              </div>
+              <button type="button" className="menuModal__close" onClick={() => setModalSectionKey(null)} aria-label="Close menu">
+                &times;
+              </button>
+            </div>
+            <div className="menuModal__grid">
+              {modalSection.children.filter((child) => isVisible(child.path)).map((child) => (
+                <Link
+                  key={child.path}
+                  to={child.path}
+                  className={`menuModal__item${isActive(child.path) ? " is-on" : ""}`}
+                  onClick={() => { setModalSectionKey(null); handleNavClick(); }}
+                >
+                  <span className="menuModal__itemIcon">{child.icon}</span>
+                  <span>{child.label}</span>
+                </Link>
+              ))}
+            </div>
+          </div>
+        )}
+      </Dialog>
     </>
   );
 }

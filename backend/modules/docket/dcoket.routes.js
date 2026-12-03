@@ -134,6 +134,18 @@ router.get('/charge-master', async (req, res) => {
   }
 });
 
+router.get('/rates-bulk', async (req, res) => {
+  try {
+    const { tenant_id } = req;
+    const raw = req.query.docket_nos || req.query.docketNos || "";
+    const docketNos = String(raw).split(",").map((s) => s.trim()).filter(Boolean);
+    const data = await DocketController.getDocketRatesByNos(docketNos, tenant_id);
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 router.get('/charges-bulk', async (req, res) => {
   try {
     const { tenant_id } = req;

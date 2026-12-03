@@ -153,41 +153,58 @@ function PieChart({ items, onItem }) {
   );
 }
 
-function ColumnChart({ items, onItem }) {
-  const width = 320;
-  const height = 168;
-  const padL = 28;
-  const padR = 8;
-  const padT = 16;
-  const padB = 42;
-  const max = Math.max(...items.map((item) => item.value), 1);
-  const innerW = width - padL - padR;
-  const innerH = height - padT - padB;
-  const gap = items.length > 6 ? 6 : 12;
-  const barW = Math.max(8, (innerW - gap * Math.max(items.length - 1, 0)) / Math.max(items.length, 1));
+const BAR_TICK = {
+  "Last 7 days": "7 days",
+  "Last month": "Last mo",
+  "This month": "This mo",
+  "This FY": "FY",
+};
 
+const barTick = (item) => item.tick || BAR_TICK[item.label] || item.label;
+
+const barValue = (item) => {
+  const shown = item.display != null ? String(item.display) : "";
+  if (shown && shown.length <= 8) return shown;
+  const n = Number(item.value) || 0;
+  const money = shown.includes("₹");
+  const body = Math.abs(n) >= 100000
+    ? `${(n / 100000).toFixed(1)}L`
+    : Math.abs(n) >= 1000
+      ? `${Math.round(n / 1000)}k`
+      : String(Math.round(n));
+  return money ? `₹${body}` : body;
+};
+
+function ColumnChart({ items, onItem }) {
+  const max = Math.max(...items.map((item) => Number(item.value) || 0), 1);
   return (
-    <svg className="ovCol" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Bar chart">
-      <line x1={padL} y1={padT} x2={padL} y2={padT + innerH} stroke="#e2e8f0" />
-      <line x1={padL} y1={padT + innerH} x2={width - padR} y2={padT + innerH} stroke="#e2e8f0" />
-      <text x={padL - 4} y={padT + 4} textAnchor="end" className="ovCol__axis">{max >= 1000 ? `${Math.round(max / 1000)}k` : max}</text>
-      <text x={padL - 4} y={padT + innerH} textAnchor="end" className="ovCol__axis">0</text>
-      {items.map((item, index) => {
-        const h = Math.max(item.value > 0 ? 3 : 0, (item.value / max) * innerH);
-        const x = padL + index * (barW + gap);
-        const y = padT + innerH - h;
-        return (
-          <g
-            key={item.label}
-            className={onItem && item.label !== "Remainder" ? "ovSlice" : undefined}
-            onClick={onItem && item.label !== "Remainder" ? (e) => { e.stopPropagation(); onItem(item); } : undefined}
-          >
-            <rect x={x} y={y} width={barW} height={h} rx="3" fill={item.color || PALETTE[index % PALETTE.length]} />
-            <text x={x + barW / 2} y={padT + innerH + 14} textAnchor="middle" className="ovCol__tick">{shortLabel(item.label, barW > 28 ? 12 : 8)}</text>
-          </g>
-        );
-      })}
-    </svg>
+    <div className="ovColHtml" role="img" aria-label="Bar chart">
+      <div className="ovColHtml__plot">
+        {items.map((item, index) => {
+          const value = Number(item.value) || 0;
+          const height = value > 0 ? Math.max(4, (value / max) * 100) : 0;
+          const open = onItem && item.label !== "Remainder";
+          return (
+            <button
+              key={`${item.label}-${index}`}
+              type="button"
+              className="ovColHtml__col"
+              title={`${item.label}: ${item.display ?? value}`}
+              onClick={open ? (e) => { e.stopPropagation(); onItem(item); } : undefined}
+            >
+              <span className="ovColHtml__val">{barValue(item)}</span>
+              <span className="ovColHtml__track">
+                <span
+                  className="ovColHtml__bar"
+                  style={{ height: `${height}%`, background: item.color || PALETTE[index % PALETTE.length] }}
+                />
+              </span>
+              <span className="ovColHtml__tick">{barTick(item)}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 
@@ -348,23 +365,31 @@ function CustomerTable({ rows, onOpen }) {
     else el.scrollLeft = 0;
   }, [rows]);
   const figures = [
-    ...periods.flatMap(([period]) => lanes.flatMap(([lane, laneLabel]) => [
-      [`${period}${lane}Amt`, `${laneLabel} amount`],
-      [`${period}${lane}Nos`, `${laneLabel} dockets`],
+    ...periods.flatMap(([period, , tone]) => lanes.flatMap(([lane, laneLabel]) => [
+      [`${period}${lane}Amt`, `${laneLabel} amount`, tone],
+      [`${period}${lane}Nos`, `${laneLabel} dockets`, tone],
     ])),
-    ["undelivered", "Undelivered dockets"],
-    ["unbilled", "Unbilled dockets"],
-    ["preparedNos", "Bills prepared"],
-    ["preparedAmt", "Bills prepared amount"],
-    ["submittedNos", "Bills submitted"],
-    ["submittedAmt", "Bills submitted amount"],
-    ["receiptNos", "Receipts"],
-    ["receiptAmt", "Receipt amount"],
-    ["os30", "Outstanding 0–30"],
-    ["os60", "Outstanding 31–60"],
-    ["os90", "Outstanding 61–90"],
-    ["osOver", "Outstanding above 90"],
+    ["undelivered", "Undelivered dockets", "is-open"],
+    ["unbilled", "Unbilled dockets", "is-unbilled"],
+    ["preparedNos", "Bills prepared", "is-bill"],
+    ["preparedAmt", "Bills prepared amount", "is-bill"],
+    ["submittedNos", "Bills submitted", "is-sub"],
+    ["submittedAmt", "Bills submitted amount", "is-sub"],
+    ["receiptNos", "Receipts", "is-receipt"],
+    ["receiptAmt", "Receipt amount", "is-receipt"],
+    ["os30", "Outstanding 0–30", "is-os"],
+    ["os60", "Outstanding 31–60", "is-os"],
+    ["os90", "Outstanding 61–90", "is-os"],
+    ["osOver", "Outstanding above 90", "is-os"],
   ];
+  const isAmount = (key) => /Amt$/.test(key) || key.startsWith("os");
+  const totalOf = (key) => rows.reduce((sum, row) => sum + numOf(row[key]), 0);
+  const totalText = (key) => {
+    const sum = totalOf(key);
+    if (!isAmount(key)) return sum.toLocaleString("en-IN");
+    if (!sum) return "₹0";
+    return `₹${sum.toFixed(1)}L`;
+  };
   return (
     <div className="ovCustScroll" ref={scrollRef}>
       <table className="ordMgmt ordMgmt--cust">
@@ -381,7 +406,7 @@ function CustomerTable({ rows, onOpen }) {
               <th key={key} className={tone} colSpan={4}>{label}</th>
             ))}
             <th rowSpan={3} className="is-open">Undelivered</th>
-            <th rowSpan={3} className="is-open">Unbilled</th>
+            <th rowSpan={3} className="is-unbilled">Unbilled</th>
             <th colSpan={2} rowSpan={2} className="is-bill">Bills prepared</th>
             <th colSpan={2} rowSpan={2} className="is-sub">Bills submitted</th>
             <th colSpan={2} rowSpan={2} className="is-receipt">Receipts</th>
@@ -417,8 +442,8 @@ function CustomerTable({ rows, onOpen }) {
                     {meta ? <span className="ovCustName__meta">{meta}</span> : null}
                   </span>
                 </td>
-                {figures.map(([key, label]) => (
-                  <td key={key}>
+                {figures.map(([key, label, tone]) => (
+                  <td key={key} className={tone}>
                     <CustFig value={row[key]} onClick={() => onOpen(row, key, label)} />
                   </td>
                 ))}
@@ -428,6 +453,16 @@ function CustomerTable({ rows, onOpen }) {
             <tr><td className="ordEmpty" colSpan={25}>No customers in this view</td></tr>
           )}
         </tbody>
+        {rows.length ? (
+          <tfoot>
+            <tr>
+              <td>Total</td>
+              {figures.map(([key, , tone]) => (
+                <td key={key} className={tone}>{totalText(key)}</td>
+              ))}
+            </tr>
+          </tfoot>
+        ) : null}
       </table>
     </div>
   );
@@ -468,13 +503,26 @@ function VendorTable({ rows, onOpen }) {
     else el.scrollLeft = 0;
   }, [rows]);
   const figures = [
-    ["engaged", "plain", "Vehicles"],
-    ...periods.flatMap(([period, periodLabel]) => [
-      ...tripCols.map(([key, tone, label]) => [`${period}${key}`, tone, `${periodLabel} trips · ${label}`]),
-      ...hireCols.map(([key, tone, label]) => [`${period}${key}`, tone, `${periodLabel} hire · ${label}`]),
+    ["engaged", "plain", "Vehicles", "is-open"],
+    ...periods.flatMap(([period, periodLabel, cell]) => [
+      ...tripCols.map(([key, tone, label]) => [`${period}${key}`, tone, `${periodLabel} trips · ${label}`, cell]),
+      ...hireCols.map(([key, tone, label]) => [`${period}${key}`, tone, `${periodLabel} hire · ${label}`, cell]),
     ]),
-    ["rating", "plain", "Rating"],
+    ["rating", "plain", "Rating", "is-os"],
   ];
+  const isAmount = (key) => /(Hire|Paid|Balance|Deductions)$/.test(key);
+  const totalText = (key) => {
+    if (key === "rating") {
+      const trips = rows.reduce((sum, row) => sum + numOf(row.fyTrips), 0);
+      const weighted = rows.reduce((sum, row) => sum + numOf(row.rating) * numOf(row.fyTrips), 0);
+      const score = trips ? weighted / trips : 0;
+      return `${score.toFixed(1)} / 5`;
+    }
+    const sum = rows.reduce((total, row) => total + numOf(row[key]), 0);
+    if (!isAmount(key)) return sum.toLocaleString("en-IN");
+    if (!sum) return "₹0";
+    return `₹${sum.toFixed(1)}L`;
+  };
   return (
     <div className="ovCustScroll" ref={scrollRef}>
       <table className="ordMgmt ordMgmt--cust ordMgmt--vend">
@@ -519,8 +567,8 @@ function VendorTable({ rows, onOpen }) {
                   <Drill onClick={() => onOpen(row, "name", "Hire")}>{row.name}</Drill>
                 </span>
               </td>
-              {figures.map(([key, tone, label]) => (
-                <td key={key}>
+              {figures.map(([key, tone, label, cell]) => (
+                <td key={key} className={cell}>
                   <CustFig value={row[key]} tone={tone} onClick={() => onOpen(row, key, label)} />
                 </td>
               ))}
@@ -529,6 +577,16 @@ function VendorTable({ rows, onOpen }) {
             <tr><td className="ordEmpty" colSpan={30}>No vendors in this view</td></tr>
           )}
         </tbody>
+        {rows.length ? (
+          <tfoot>
+            <tr>
+              <td>Total</td>
+              {figures.map(([key, , , cell]) => (
+                <td key={key} className={cell}>{totalText(key)}</td>
+              ))}
+            </tr>
+          </tfoot>
+        ) : null}
       </table>
     </div>
   );
@@ -736,8 +794,8 @@ export default function DashboardOverview({ data, loading = false }) {
     const total = Number(period.delivered?.total || 0) + Number(period.pending?.total || 0);
     return { label: period.label, value: total, display: total, color: PALETTE[index % PALETTE.length], period: period.key, slice: "all" };
   });
-  const vehicleMode = viewOf("Arrived and in transit");
-  const deliveryMode = viewOf("Delivered dockets");
+  const vehicleMode = viewOf("Arrivals");
+  const deliveryMode = viewOf("Deliveries");
   const revenueBoard = freshRevenue || overview.revenue;
   const collectionBoard = freshCollection || overview.collection;
   const outstandingBoard = freshOutstanding || overview.outstanding;
@@ -756,14 +814,18 @@ export default function DashboardOverview({ data, loading = false }) {
   });
   const revenueMode = viewOf("Revenue");
   const monthMode = viewOf("Month wise");
-  const monthBars = (revenueBoard?.months || []).map((month, index) => ({
-    label: month.label,
-    value: Number(month.total || 0),
-    display: `₹${Number(month.total || 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`,
-    color: PALETTE[index % PALETTE.length],
-    period: month.key,
-    slice: "all",
-  }));
+  const monthCutoff = String(revenueBoard?.asOf || "").slice(0, 7);
+  const monthBars = (revenueBoard?.months || [])
+    .filter((month) => (monthCutoff ? String(month.key || "") <= monthCutoff : Number(month.total || 0) > 0))
+    .map((month, index) => ({
+      label: month.label,
+      tick: String(month.label || "").split(" ")[0] || month.label,
+      value: Number(month.total || 0),
+      display: `₹${Number(month.total || 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`,
+      color: PALETTE[index % PALETTE.length],
+      period: month.key,
+      slice: "all",
+    }));
   const orderMode = viewOf("Order Management");
   const despatchMode = viewOf("Despatch Management");
 
@@ -835,10 +897,10 @@ export default function DashboardOverview({ data, loading = false }) {
               <AirportShuttle style={{ fontSize: 16 }} />
             </span>
             <div className="ovOrderPanel__title">
-              <h3>Arrived and in transit</h3>
+              <h3>Arrivals</h3>
               <p>{vehicleBoard?.fyLabel || "This FY"} · manifests with a vehicle</p>
             </div>
-            <ViewToggle value={vehicleMode} onChange={(mode) => setView("Arrived and in transit", mode)} />
+            <ViewToggle value={vehicleMode} onChange={(mode) => setView("Arrivals", mode)} />
           </div>
           {loading && !vehicleBoard ? <LoadingBar width="100%" /> : vehicleMode === "table" ? (
             <VehicleBoard board={vehicleBoard} onSlice={(period, slice) => { setVehicleStart({ period, slice }); setVehicleOpen(true); }} />
@@ -852,10 +914,10 @@ export default function DashboardOverview({ data, loading = false }) {
               <AssignmentTurnedIn style={{ fontSize: 16 }} />
             </span>
             <div className="ovOrderPanel__title">
-              <h3>Delivered dockets</h3>
+              <h3>Deliveries</h3>
               <p>{deliveryBoard?.fyLabel || "This FY"} · delivery against destination arrival</p>
             </div>
-            <ViewToggle value={deliveryMode} onChange={(mode) => setView("Delivered dockets", mode)} />
+            <ViewToggle value={deliveryMode} onChange={(mode) => setView("Deliveries", mode)} />
           </div>
           {loading && !deliveryBoard ? <LoadingBar width="100%" /> : deliveryMode === "table" ? (
             <DeliveryBoard board={deliveryBoard} onSlice={(period, slice) => { setDeliveryStart({ period, slice }); setDeliveryOpen(true); }} />
@@ -873,7 +935,7 @@ export default function DashboardOverview({ data, loading = false }) {
               </span>
               <div className="ovOrderPanel__title">
                 <h3>Revenue</h3>
-                <p>{revenueBoard?.fyLabel || "This FY"} · To Pay, Paid and TBB</p>
+                <p>{revenueBoard?.fyLabel || "This FY"} · TBB, Paid and To Pay · actual weight</p>
               </div>
               <ViewToggle value={revenueMode} onChange={(mode) => setView("Revenue", mode)} />
             </div>
@@ -905,7 +967,7 @@ export default function DashboardOverview({ data, loading = false }) {
             </span>
             <div className="ovOrderPanel__title">
               <h3>Month wise</h3>
-              <p>{revenueBoard?.fyLabel || "This FY"} · dockets and amount by month</p>
+              <p>{revenueBoard?.fyLabel || "This FY"} · dockets, weight and amount by month</p>
             </div>
             <ViewToggle value={monthMode} onChange={(mode) => setView("Month wise", mode)} />
           </div>

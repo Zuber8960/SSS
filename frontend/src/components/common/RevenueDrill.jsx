@@ -4,7 +4,7 @@ import CloseIcon from "@mui/icons-material/Close";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import { fetchCollectionBills, fetchCollectionReceipts, fetchEwbBills, fetchHireVouchers, fetchOutstandingBills, fetchRevenueBoard, fetchRevenueDockets } from "../../utils/dashboard";
 
-const money = (n) => `₹${Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const money = (n) => `₹${Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 
 const showDate = (iso) => {
   const text = String(iso || "").slice(0, 10);
@@ -28,7 +28,7 @@ const PAYS = [
 ];
 
 const PAY_LABEL = { topay: "To Pay", paid: "Paid", tbb: "TBB" };
-const PERIOD_LABEL = { today: "Today", week: "Last 7 days", month: "This month", fy: "This FY" };
+const PERIOD_LABEL = { today: "Today", week: "Last 7 days", month: "This month", last: "Last month", fy: "This FY" };
 const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const monthLabel = (key) => {
   const match = /^(\d{4})-(\d{2})$/.exec(String(key || ""));
@@ -66,15 +66,26 @@ function CountFig({ value, onClick }) {
   );
 }
 
+const wtText = (n) => Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 0 });
+
+function WtFig({ value, onClick }) {
+  return (
+    <button type="button" className="ordFig" onClick={(e) => { e.stopPropagation(); onClick?.(); }}>
+      {wtText(value)}
+    </button>
+  );
+}
+
 function CashTable({ title, pay, periods, onSlice }) {
   return (
-    <div className="ordSourceBlock">
+    <div className={`ordSourceBlock ordSourceBlock--${pay}`}>
       <div className="ordSource">{title}</div>
       <table className="ordMgmt">
         <thead>
           <tr>
             <th>Period</th>
             <th>Dockets</th>
+            <th>Actual Wt</th>
             <th>Amount</th>
           </tr>
         </thead>
@@ -86,7 +97,8 @@ function CashTable({ title, pay, periods, onSlice }) {
               <tr key={`${pay}-${period.key}`}>
                 <td>{period.label}</td>
                 <td><CountFig value={side.count} onClick={open} /></td>
-                <td className="ordMgmt__sum"><Fig value={side.amount} onClick={open} /></td>
+                <td><WtFig value={side.actWt} onClick={open} /></td>
+                <td><Fig value={side.amount} onClick={open} /></td>
               </tr>
             );
           })}
@@ -98,23 +110,24 @@ function CashTable({ title, pay, periods, onSlice }) {
 
 function PayTable({ title, pay, periods, onSlice }) {
   return (
-    <div className="ordSourceBlock">
+    <div className={`ordSourceBlock ordSourceBlock--${pay}`}>
       <div className="ordSource">{title}</div>
       <table className="ordMgmt">
         <thead>
           <tr>
             <th rowSpan={2}>Period</th>
-            <th colSpan={2}>Billed</th>
-            <th colSpan={2}>Unbilled</th>
-            <th colSpan={2}>Total</th>
+            <th colSpan={2} className="revTone revTone--billed">Billed</th>
+            <th colSpan={2} className="revTone revTone--unbilled">Unbilled</th>
+            <th colSpan={3} className="revTone revTone--tbb">Total</th>
           </tr>
           <tr>
-            <th>Dockets</th>
-            <th>Amount</th>
-            <th>Dockets</th>
-            <th>Amount</th>
-            <th>Dockets</th>
-            <th>Amount</th>
+            <th className="revTone revTone--billed">Dockets</th>
+            <th className="revTone revTone--billed">Amount</th>
+            <th className="revTone revTone--unbilled">Dockets</th>
+            <th className="revTone revTone--unbilled">Amount</th>
+            <th className="revTone revTone--tbb">Dockets</th>
+            <th className="revTone revTone--tbb">Actual Wt</th>
+            <th className="revTone revTone--tbb">Amount</th>
           </tr>
         </thead>
         <tbody>
@@ -124,12 +137,13 @@ function PayTable({ title, pay, periods, onSlice }) {
             return (
               <tr key={`${pay}-${period.key}`}>
                 <td>{period.label}</td>
-                <td><CountFig value={side.billedCount} onClick={() => open("billed")} /></td>
-                <td><Fig tone="ok" value={side.billed} onClick={() => open("billed")} /></td>
-                <td><CountFig value={side.unbilledCount} onClick={() => open("unbilled")} /></td>
-                <td><Fig tone="late" value={side.unbilled} onClick={() => open("unbilled")} /></td>
-                <td className="ordMgmt__sum"><CountFig value={side.totalCount} onClick={() => open("all")} /></td>
-                <td className="ordMgmt__sum"><Fig value={side.total} onClick={() => open("all")} /></td>
+                <td className="revTone revTone--billed"><CountFig value={side.billedCount} onClick={() => open("billed")} /></td>
+                <td className="revTone revTone--billed"><Fig tone="ok" value={side.billed} onClick={() => open("billed")} /></td>
+                <td className="revTone revTone--unbilled"><CountFig value={side.unbilledCount} onClick={() => open("unbilled")} /></td>
+                <td className="revTone revTone--unbilled"><Fig tone="late" value={side.unbilled} onClick={() => open("unbilled")} /></td>
+                <td className="revTone revTone--tbb"><CountFig value={side.totalCount} onClick={() => open("all")} /></td>
+                <td className="revTone revTone--tbb"><WtFig value={side.actWt} onClick={() => open("all")} /></td>
+                <td className="revTone revTone--tbb"><Fig value={side.total} onClick={() => open("all")} /></td>
               </tr>
             );
           })}
@@ -143,9 +157,9 @@ export function RevenueBoard({ board, onSlice }) {
   const periods = board?.periods || [];
   return (
     <div className="ordPair ordPair--rev">
-      <CashTable title="To Pay" pay="topay" periods={periods} onSlice={onSlice} />
-      <CashTable title="Paid" pay="paid" periods={periods} onSlice={onSlice} />
       <PayTable title="TBB" pay="tbb" periods={periods} onSlice={onSlice} />
+      <CashTable title="Paid" pay="paid" periods={periods} onSlice={onSlice} />
+      <CashTable title="To Pay" pay="topay" periods={periods} onSlice={onSlice} />
     </div>
   );
 }
@@ -153,45 +167,50 @@ export function RevenueBoard({ board, onSlice }) {
 export function RevenueMonths({ board, onSlice }) {
   const months = board?.months || [];
   const sum = (pick) => months.reduce((total, month) => total + Number(pick(month) || 0), 0);
-  const pair = (month, count, amount, slice, sumCell) => (
-    <>
-      <td className={sumCell ? "ordMgmt__sum" : undefined}><CountFig value={count} onClick={() => onSlice(month.key, slice)} /></td>
-      <td className={sumCell ? "ordMgmt__sum" : undefined}><Fig value={amount} onClick={() => onSlice(month.key, slice)} /></td>
-    </>
-  );
+  const pair = (month, count, amount, actWt, slice) => {
+    const tone = slice === "all" ? "total" : slice;
+    return (
+      <>
+        <td className={`revTone revTone--${tone}`}><CountFig value={count} onClick={() => onSlice(month.key, slice)} /></td>
+        <td className={`revTone revTone--${tone}`}><WtFig value={actWt} onClick={() => onSlice(month.key, slice)} /></td>
+        <td className={`revTone revTone--${tone}`}><Fig value={amount} onClick={() => onSlice(month.key, slice)} /></td>
+      </>
+    );
+  };
   return (
     <table className="ordMgmt ordMgmt--months">
       <thead>
         <tr>
-          <th rowSpan={2}>Month</th>
-          <th colSpan={2}>To Pay</th>
-          <th colSpan={2}>Paid</th>
-          <th colSpan={2}>TBB</th>
-          <th colSpan={2}>Total</th>
+          <th />
+          <th colSpan={3} className="revTone revTone--tbb">TBB</th>
+          <th colSpan={3} className="revTone revTone--paid">Paid</th>
+          <th colSpan={3} className="revTone revTone--topay">To Pay</th>
+          <th colSpan={3} className="revTone revTone--total">Total</th>
         </tr>
         <tr>
-          <th>Dockets</th><th>Amount</th>
-          <th>Dockets</th><th>Amount</th>
-          <th>Dockets</th><th>Amount</th>
-          <th>Dockets</th><th>Amount</th>
+          <th>Month</th>
+          <th className="revTone revTone--tbb">Dockets</th><th className="revTone revTone--tbb">Actual Wt</th><th className="revTone revTone--tbb">Amount</th>
+          <th className="revTone revTone--paid">Dockets</th><th className="revTone revTone--paid">Actual Wt</th><th className="revTone revTone--paid">Amount</th>
+          <th className="revTone revTone--topay">Dockets</th><th className="revTone revTone--topay">Actual Wt</th><th className="revTone revTone--topay">Amount</th>
+          <th className="revTone revTone--total">Dockets</th><th className="revTone revTone--total">Actual Wt</th><th className="revTone revTone--total">Amount</th>
         </tr>
       </thead>
       <tbody>
         {months.map((month) => (
           <tr key={month.key}>
             <td>{month.label}</td>
-            {pair(month, month.topay?.count, month.topay?.amount, "topay")}
-            {pair(month, month.paid?.count, month.paid?.amount, "paid")}
-            {pair(month, month.tbb?.totalCount, month.tbb?.total, "tbb")}
-            {pair(month, month.count, month.total, "all", true)}
+            {pair(month, month.tbb?.totalCount, month.tbb?.total, month.tbb?.actWt, "tbb")}
+            {pair(month, month.paid?.count, month.paid?.amount, month.paid?.actWt, "paid")}
+            {pair(month, month.topay?.count, month.topay?.amount, month.topay?.actWt, "topay")}
+            {pair(month, month.count, month.total, month.actWt, "all")}
           </tr>
         ))}
-        <tr>
+        <tr className="revFy">
           <td>This FY</td>
-          {pair({ key: "fy" }, sum((month) => month.topay?.count), sum((month) => month.topay?.amount), "topay", true)}
-          {pair({ key: "fy" }, sum((month) => month.paid?.count), sum((month) => month.paid?.amount), "paid", true)}
-          {pair({ key: "fy" }, sum((month) => month.tbb?.totalCount), sum((month) => month.tbb?.total), "tbb", true)}
-          {pair({ key: "fy" }, sum((month) => month.count), sum((month) => month.total), "all", true)}
+          {pair({ key: "fy" }, sum((month) => month.tbb?.totalCount), sum((month) => month.tbb?.total), sum((month) => month.tbb?.actWt), "tbb")}
+          {pair({ key: "fy" }, sum((month) => month.paid?.count), sum((month) => month.paid?.amount), sum((month) => month.paid?.actWt), "paid")}
+          {pair({ key: "fy" }, sum((month) => month.topay?.count), sum((month) => month.topay?.amount), sum((month) => month.topay?.actWt), "topay")}
+          {pair({ key: "fy" }, sum((month) => month.count), sum((month) => month.total), sum((month) => month.actWt), "all")}
         </tr>
       </tbody>
     </table>

@@ -911,6 +911,21 @@ const getChargesByDocketNos = async (docketNos = [], tenant_id) => {
   return query;
 };
 
+const getDocketRatesByNos = async (docketNos = [], tenant_id) => {
+  const nos = (Array.isArray(docketNos) ? docketNos : [])
+    .map((n) => String(n || "").trim())
+    .filter(Boolean);
+  if (nos.length === 0) return [];
+  const query = db('sss.sst_docket')
+    .distinctOn(db.raw('UPPER(TRIM(docket_no::text))'))
+    .whereIn('docket_no', nos)
+    .andWhere({ record_status: 0 })
+    .select('docket_no', 'docket_rate', 'docket_rate_uom')
+    .orderByRaw('UPPER(TRIM(docket_no::text)), rec_id DESC');
+  applyTenant(query, 'tenant_id', tenant_id);
+  return query;
+};
+
 const createCharge = async (docketNo, chargeData, trx = db) => {
   return trx('sss.sst_docket_charges')
     .insert({
@@ -1956,6 +1971,7 @@ module.exports = {
   getChargeMaster,
   getChargesByDocketId,
   getChargesByDocketNos,
+  getDocketRatesByNos,
   createCharge,
   updateCharge,
   deleteCharge,

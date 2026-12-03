@@ -280,7 +280,7 @@ function mapMisRow(r) {
     docket_load_type: r.docket_load_type,
     docket_transit_type: r.docket_transit_type,
     docket_pay_type: r.docket_pay_type,
-    docket_remark: r.docket_remark,
+    docket_remark: String(r.docket_remark || "").trim(),
     handling_charge: r.handling_charge || 0,
     factory_charge: r.factory_charge || 0,
     estimate_delivery_date: estimateDate,

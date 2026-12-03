@@ -153,6 +153,104 @@ async function buildBillLines(trx, lines) {
   });
 }
 
+async function getPendingCustomers({ loc_code, mr_reason, mr_date, company_code }) {
+  const loc = locOf(loc_code);
+  const reason = parseInt(mr_reason, 10);
+  const mrDate = toDate(mr_date);
+  if (!loc || company_code == null || company_code === '') return [];
+  if (reason !== 1 && reason !== 2 && reason !== 3 && reason !== 4) return [];
+  if ((reason === 1 || reason === 2) && !mrDate) return [];
+
+  if (reason === 3 || reason === 4) {
+    const result = await db.raw(
+      `SELECT bp.record_id::text AS bp_id,
+              COUNT(*)::int AS item_count,
+              SUM(COALESCE(h.total_inv_amt, 0) - COALESCE(a.adj_amt, 0)) AS amount
+         FROM sss.sst_invoice_hdr h
+         LEFT JOIN (
+           SELECT UPPER(TRIM(invoice_no::text)) AS invoice_no,
+                  CAST(invoice_date AS DATE) AS invoice_date,
+                  UPPER(TRIM(COALESCE(invoice_loc, '')::text)) AS invoice_loc,
+                  SUM(COALESCE(adj_amt, 0)) AS adj_amt
+             FROM sss.sst_bill_adj_dtl
+            GROUP BY 1, 2, 3
+         ) a
+           ON a.invoice_no = UPPER(TRIM(h.invoice_no::text))
+          AND a.invoice_date = CAST(h.invoice_date AS DATE)
+          AND a.invoice_loc = UPPER(TRIM(h.loc_code::text))
+         JOIN LATERAL (
+           SELECT p.record_id
+             FROM sss.ssm_business_partner p
+            WHERE COALESCE(p.bp_type::text, '') <> '2'
+              AND (p.tenant_id = ? OR (? = 1 AND p.tenant_id IS NULL))
+              AND (
+                (NULLIF(TRIM(CAST(h.bp_code AS TEXT)), '') IS NOT NULL
+                  AND TRIM(CAST(h.bp_code AS TEXT)) <> '0'
+                  AND TRIM(CAST(p.bp_grp_code AS TEXT)) = TRIM(CAST(h.bp_code AS TEXT)))
+                OR LOWER(TRIM(COALESCE(p.bp_name, ''))) = LOWER(TRIM(COALESCE(h.bp_name, '')))
+              )
+            ORDER BY CASE
+              WHEN NULLIF(TRIM(CAST(h.bp_code AS TEXT)), '') IS NOT NULL
+               AND TRIM(CAST(h.bp_code AS TEXT)) <> '0'
+               AND TRIM(CAST(p.bp_grp_code AS TEXT)) = TRIM(CAST(h.bp_code AS TEXT)) THEN 0
+              ELSE 1
+            END, p.record_id
+            LIMIT 1
+         ) bp ON TRUE
+        WHERE COALESCE(UPPER(TRIM(h.cancel_flag::text)), '') NOT IN ('Y', 'C', '1', 'TRUE')
+          AND COALESCE(h.total_inv_amt, 0) - COALESCE(a.adj_amt, 0) > 0.009
+          AND UPPER(TRIM(h.loc_code::text)) = UPPER(TRIM(?))
+          AND (
+            h.tenant_id = ? OR h.company_code = ?
+            OR (? = 1 AND h.tenant_id IS NULL AND h.company_code IS NULL)
+          )
+        GROUP BY bp.record_id`,
+      [company_code, company_code, loc, company_code, company_code, company_code]
+    );
+    return (result.rows || []).map((r) => ({
+      bp_id: String(r.bp_id),
+      item_count: Number(r.item_count) || 0,
+      amount: Math.round(n(r.amount) * 100) / 100,
+      kind: 'bills',
+    }));
+  }
+
+  const payType = reason === 1 ? 'PAID' : 'TO PAY';
+  const partyCol = reason === 1 ? 'd.cnor_id' : 'd.cnee_id';
+  const locClause = reason === 1
+    ? 'UPPER(TRIM(d.docket_loc::text)) = UPPER(TRIM(?))'
+    : 'UPPER(TRIM(COALESCE(d.docket_to_loc, \'\')::text)) = UPPER(TRIM(?))';
+  const result = await db.raw(
+    `SELECT bp.record_id::text AS bp_id,
+            COUNT(*)::int AS item_count,
+            SUM(ROUND(COALESCE(d.docket_tot_amt, 0) * 1.18, 2)) AS amount
+       FROM sss.sst_docket d
+       JOIN sss.ssm_business_partner bp
+         ON CAST(bp.record_id AS TEXT) = CAST(${partyCol} AS TEXT)
+      WHERE COALESCE(d.record_status, 0) = 0
+        AND COALESCE(bp.bp_type::text, '') <> '2'
+        AND UPPER(TRIM(COALESCE(d.docket_pay_type, ''))) = ?
+        AND ${locClause}
+        AND d.docket_date::date <= ?::date
+        AND COALESCE(d.docket_tot_amt, 0) > 0.009
+        AND NOT EXISTS (
+          SELECT 1 FROM sss.sst_mr_dtl r
+           WHERE UPPER(TRIM(COALESCE(r.docket_no, '')::text)) = UPPER(TRIM(d.docket_no::text))
+             AND UPPER(TRIM(COALESCE(r.docket_loc, '')::text)) = UPPER(TRIM(d.docket_loc::text))
+        )
+        AND (d.tenant_id = ? OR (? = 1 AND d.tenant_id IS NULL))
+        AND (bp.tenant_id = ? OR (? = 1 AND bp.tenant_id IS NULL))
+      GROUP BY bp.record_id`,
+    [payType, loc, mrDate, company_code, company_code, company_code, company_code]
+  );
+  return (result.rows || []).map((r) => ({
+    bp_id: String(r.bp_id),
+    item_count: Number(r.item_count) || 0,
+    amount: Math.round(n(r.amount) * 100) / 100,
+    kind: 'dockets',
+  }));
+}
+
 async function listBanks() {
   return db('sss.ssm_bank_master')
     .select('rec_id', 'bank_name')
@@ -297,6 +395,82 @@ async function getDetails(mrNo, mrDate, loc, trx = db) {
     .orderBy('r.sr_no');
 }
 
+async function clearedBillsForReceipt(mr) {
+  const result = await db.raw(
+    `SELECT
+        d.invoice_no::text AS invoice_no,
+        to_char(d.invoice_date::date, 'YYYY-MM-DD') AS invoice_date,
+        d.invoice_loc AS loc_code,
+        COALESCE(h.total_inv_amt, d.bill_amt, 0) AS bill_amt,
+        COALESCE(tax.taxable_amt, 0) AS taxable_amt,
+        COALESCE(tax.igst_amt, 0) AS igst_amt,
+        COALESCE(tax.cgst_amt, 0) AS cgst_amt,
+        COALESCE(tax.sgst_amt, 0) AS sgst_amt,
+        COALESCE(m.tds_amt, 0) AS tds_amt,
+        COALESCE(m.deduction_amt, 0) AS deduction_amt,
+        COALESCE(d.adj_amt, 0) AS adj_amt,
+        COALESCE(h.total_inv_amt, 0) - COALESCE(alladj.adj_amt, 0) + COALESCE(d.adj_amt, 0) AS balance_amt
+      FROM sss.sst_bill_adj_dtl d
+      LEFT JOIN sss.sst_invoice_hdr h
+        ON UPPER(TRIM(h.invoice_no::text)) = UPPER(TRIM(d.invoice_no::text))
+       AND CAST(h.invoice_date AS DATE) = CAST(d.invoice_date AS DATE)
+       AND UPPER(TRIM(h.loc_code::text)) = UPPER(TRIM(COALESCE(d.invoice_loc, '')::text))
+      LEFT JOIN (
+        SELECT
+          UPPER(TRIM(invoice_no::text)) AS invoice_no,
+          CAST(invoice_date AS DATE) AS invoice_date,
+          UPPER(TRIM(COALESCE(invoice_loc, '')::text)) AS invoice_loc,
+          SUM(COALESCE(adj_amt, 0)) AS adj_amt
+        FROM sss.sst_bill_adj_dtl
+        GROUP BY 1, 2, 3
+      ) alladj
+        ON alladj.invoice_no = UPPER(TRIM(d.invoice_no::text))
+       AND alladj.invoice_date = CAST(d.invoice_date AS DATE)
+       AND alladj.invoice_loc = UPPER(TRIM(COALESCE(d.invoice_loc, '')::text))
+      LEFT JOIN (
+        SELECT
+          UPPER(TRIM(invoice_no::text)) AS invoice_no,
+          CAST(invoice_date AS DATE) AS invoice_date,
+          UPPER(TRIM(COALESCE(invoice_loc, '')::text)) AS invoice_loc,
+          SUM(COALESCE(taxable_amt, 0)) AS taxable_amt,
+          SUM(COALESCE(igst, 0)) AS igst_amt,
+          SUM(COALESCE(cgst, 0)) AS cgst_amt,
+          SUM(COALESCE(sgst, 0)) AS sgst_amt
+        FROM sss.sst_invoice_dtl
+        GROUP BY 1, 2, 3
+      ) tax
+        ON tax.invoice_no = UPPER(TRIM(d.invoice_no::text))
+       AND tax.invoice_date = CAST(d.invoice_date AS DATE)
+       AND tax.invoice_loc = UPPER(TRIM(COALESCE(d.invoice_loc, '')::text))
+      LEFT JOIN sss.sst_mr_dtl m
+        ON UPPER(TRIM(m.mr_no::text)) = UPPER(TRIM(d.mr_no::text))
+       AND CAST(m.mr_date AS DATE) = CAST(d.mr_date AS DATE)
+       AND UPPER(TRIM(m.loc_code::text)) = UPPER(TRIM(COALESCE(d.mr_loc, '')::text))
+       AND UPPER(TRIM(m.invoice_no::text)) = UPPER(TRIM(d.invoice_no::text))
+       AND CAST(m.invoice_date AS DATE) = CAST(d.invoice_date AS DATE)
+       AND UPPER(TRIM(COALESCE(m.invoice_loc, '')::text)) = UPPER(TRIM(COALESCE(d.invoice_loc, '')::text))
+      WHERE UPPER(TRIM(d.mr_no::text)) = UPPER(TRIM(?))
+        AND CAST(d.mr_date AS DATE) = CAST(? AS DATE)
+        AND UPPER(TRIM(COALESCE(d.mr_loc, '')::text)) = UPPER(TRIM(?))
+      ORDER BY d.sr_no`,
+    [mr.mr_no, mr.mr_date, mr.loc_code]
+  );
+  return (result.rows || []).map((r) => ({
+    invoice_no: r.invoice_no,
+    invoice_date: r.invoice_date,
+    loc_code: r.loc_code,
+    taxable_amt: round2(r.taxable_amt),
+    igst_amt: round2(r.igst_amt),
+    cgst_amt: round2(r.cgst_amt),
+    sgst_amt: round2(r.sgst_amt),
+    tds_amt: round2(r.tds_amt),
+    deduction_amt: round2(r.deduction_amt),
+    bill_amt: round2(r.bill_amt),
+    adj_amt: round2(r.adj_amt),
+    balance_amt: round2(r.balance_amt),
+  }));
+}
+
 async function getByNumber(mrNo, loc_code, tenantId) {
   const loc = locOf(loc_code);
   const no = normalizeMrNo(mrNo, loc);
@@ -309,7 +483,152 @@ async function getByNumber(mrNo, loc_code, tenantId) {
   const header = await headerQuery.first();
   if (!header) return null;
   const details = await getDetails(header.mr_no, header.mr_date, header.loc_code);
-  return { ...header, details };
+  const cleared_bills = Number(header.mr_reason) === 3
+    ? await clearedBillsForReceipt(header)
+    : [];
+  return { ...header, details, cleared_bills };
+}
+
+async function removeMrAdjustments(trx, mr) {
+  const links = await trx('sss.sst_bill_adj_dtl')
+    .whereRaw('UPPER(TRIM(mr_no::text)) = UPPER(TRIM(?))', [mr.mr_no])
+    .andWhereRaw('CAST(mr_date AS DATE) = CAST(? AS DATE)', [mr.mr_date])
+    .andWhereRaw('UPPER(TRIM(COALESCE(mr_loc, \'\'))) = UPPER(TRIM(?))', [mr.loc_code]);
+  for (const link of links) {
+    await trx('sss.sst_bill_adj_dtl').where({ record_id: link.record_id }).del();
+    const left = await trx('sss.sst_bill_adj_dtl')
+      .whereRaw('UPPER(TRIM(adj_no::text)) = UPPER(TRIM(?))', [link.adj_no])
+      .andWhereRaw('CAST(adj_date AS DATE) = CAST(? AS DATE)', [link.adj_date])
+      .andWhereRaw('UPPER(TRIM(loc_code::text)) = UPPER(TRIM(?))', [link.loc_code])
+      .first();
+    if (!left) {
+      await trx('sss.sst_bill_adj_hdr')
+        .whereRaw('UPPER(TRIM(adj_no::text)) = UPPER(TRIM(?))', [link.adj_no])
+        .andWhereRaw('CAST(adj_date AS DATE) = CAST(? AS DATE)', [link.adj_date])
+        .andWhereRaw('UPPER(TRIM(loc_code::text)) = UPPER(TRIM(?))', [link.loc_code])
+        .del();
+    }
+  }
+}
+
+function billMatchesCustomer(inv, header) {
+  const codes = [header.bp_code, header.bp_id]
+    .map((v) => String(v ?? '').trim())
+    .filter((v) => v && v !== '0');
+  const name = String(header.bp_name ?? '').trim().toLowerCase();
+  const invCode = String(inv.bp_code ?? '').trim();
+  const invName = String(inv.bp_name ?? '').trim().toLowerCase();
+  if (invCode && codes.includes(invCode)) return true;
+  if (name && invName === name) return true;
+  return false;
+}
+
+async function selectedBillBalances(trx, bills, header, loc, company_code) {
+  const out = [];
+  const seen = new Set();
+  for (const bill of bills) {
+    const invoiceNo = String(bill.invoice_no ?? '').trim();
+    const invoiceDate = toDate(bill.invoice_date);
+    const invoiceLoc = locOf(bill.invoice_loc || bill.loc_code);
+    if (!invoiceNo || !invoiceDate || !invoiceLoc) throw new Error('Selected bill is incomplete');
+    if (invoiceLoc.toUpperCase() !== loc.toUpperCase()) {
+      throw new Error(`Bill ${invoiceNo} is not open at this branch`);
+    }
+    const key = `${invoiceNo.toUpperCase()}|${invoiceDate}|${invoiceLoc.toUpperCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const inv = await trx('sss.sst_invoice_hdr')
+      .whereRaw('UPPER(TRIM(invoice_no::text)) = UPPER(TRIM(?))', [invoiceNo])
+      .andWhereRaw('CAST(invoice_date AS DATE) = CAST(? AS DATE)', [invoiceDate])
+      .andWhereRaw('UPPER(TRIM(loc_code::text)) = UPPER(TRIM(?))', [invoiceLoc])
+      .first();
+    if (!inv) throw new Error(`Bill ${invoiceNo} was not found`);
+    const cancel = String(inv.cancel_flag || '').trim().toUpperCase();
+    if (['Y', 'C', '1', 'TRUE'].includes(cancel)) throw new Error(`Bill ${invoiceNo} is cancelled`);
+    if (company_code != null && company_code !== ''
+      && !rowOwned(inv.tenant_id, company_code)
+      && String(inv.company_code ?? '') !== String(company_code)) {
+      throw new Error(`Bill ${invoiceNo} was not found`);
+    }
+    if (!billMatchesCustomer(inv, header)) throw new Error(`Bill ${invoiceNo} is not for this customer`);
+    const adj = await trx('sss.sst_bill_adj_dtl')
+      .whereRaw('UPPER(TRIM(invoice_no::text)) = UPPER(TRIM(?))', [invoiceNo])
+      .andWhereRaw('CAST(invoice_date AS DATE) = CAST(? AS DATE)', [invoiceDate])
+      .andWhereRaw('UPPER(TRIM(COALESCE(invoice_loc, \'\'))) = UPPER(TRIM(?))', [invoiceLoc])
+      .sum({ adj_amt: 'adj_amt' })
+      .first();
+    const balance = round2(n(inv.total_inv_amt) - n(adj?.adj_amt));
+    if (balance <= 0.009) throw new Error(`Bill ${invoiceNo} is already cleared`);
+    const tax = await trx('sss.sst_invoice_dtl')
+      .whereRaw('UPPER(TRIM(invoice_no::text)) = UPPER(TRIM(?))', [invoiceNo])
+      .andWhereRaw('CAST(invoice_date AS DATE) = CAST(? AS DATE)', [invoiceDate])
+      .andWhereRaw('UPPER(TRIM(COALESCE(invoice_loc, \'\'))) = UPPER(TRIM(?))', [invoiceLoc])
+      .sum({ taxable_amt: 'taxable_amt', cgst: 'cgst', sgst: 'sgst', igst: 'igst' })
+      .first();
+    const tds = round2(Math.max(0, n(bill.tds_amt)));
+    const ded = round2(Math.max(0, n(bill.deduction_amt)));
+    if (round2(tds + ded) - 0.009 > balance) {
+      throw new Error(`TDS + Other Ded cannot exceed the balance of bill ${invoiceNo}`);
+    }
+    out.push({
+      invoice_no: invoiceNo,
+      invoice_date: invoiceDate,
+      invoice_loc: invoiceLoc,
+      taxable: round2(tax?.taxable_amt),
+      cgst: round2(tax?.cgst),
+      sgst: round2(tax?.sgst),
+      igst: round2(tax?.igst),
+      bill_amt: round2(inv.total_inv_amt),
+      balance,
+      tds,
+      ded,
+      net: round2(balance - tds - ded),
+    });
+  }
+  return out;
+}
+
+async function clearSelectedBills(trx, { loc, saved, header, company_code, userId, billRows, received }) {
+  const adjNo = await nextAdjNo(loc, trx);
+  const adjDate = toDate(saved.mr_date);
+  const adjSum = round2(billRows.reduce((s, b) => s + n(b.balance), 0));
+  const hdr = {
+    company_code: company_code || null,
+    tenant_id: company_code || null,
+    division_code: header.division_code || null,
+    loc_code: loc,
+    adj_no: adjNo,
+    adj_date: adjDate,
+    bp_code: n(header.bp_code) || 0,
+    bp_name: header.bp_name || null,
+    adj_amt: adjSum,
+    remarks: header.remarks || `Receipt ${saved.mr_no}`,
+    created_by: userId || null,
+    created_on: new Date(),
+    modified_by: userId || null,
+    modified_on: new Date(),
+  };
+  const [savedAdj] = await trx('sss.sst_bill_adj_hdr').insert(hdr).returning('*');
+  const detailRows = billRows.map((b, i) => ({
+    company_code: company_code || null,
+    loc_code: loc,
+    adj_no: savedAdj.adj_no,
+    adj_date: savedAdj.adj_date,
+    sr_no: i + 1,
+    mr_no: saved.mr_no,
+    mr_date: toDate(saved.mr_date),
+    mr_loc: loc,
+    invoice_no: String(b.invoice_no),
+    invoice_date: toDate(b.invoice_date),
+    invoice_loc: b.invoice_loc,
+    mr_amt: round2(received),
+    bill_amt: round2(b.balance),
+    adj_amt: round2(b.balance),
+    created_by: userId || null,
+    created_on: new Date(),
+  }));
+  if (detailRows.length) await trx('sss.sst_bill_adj_dtl').insert(detailRows);
+  return { header: savedAdj, details: detailRows };
 }
 
 async function saveBranchBill(trx, { header, lines, company_code, userId, mrDate, priorBill }) {
@@ -515,9 +834,13 @@ async function saveReceipt(payload = {}, company_code = null, userId = null) {
   if (![1, 2, 3, 4].includes(mrReason)) throw new Error('Please select MR Reason');
 
   const needsDetails = mrReason === 1 || mrReason === 2;
+  const pickedBills = mrReason === 3
+    ? (Array.isArray(payload.bills) ? payload.bills : []).filter((b) => String(b.invoice_no ?? '').trim())
+    : [];
+  const tbbClear = mrReason === 3 && pickedBills.length > 0;
   const lines = (Array.isArray(details) ? details : []).filter((d) => n(d.received_amt) > 0 || n(d.tds_amt) > 0 || n(d.deduction_amt) > 0);
   if (needsDetails && !lines.length) throw new Error('Select at least one docket and enter received amount');
-  if (!needsDetails && n(header.received_amt) <= 0) throw new Error('Enter received amount');
+  if (!needsDetails && !tbbClear && n(header.received_amt) <= 0) throw new Error('Enter received amount');
   if (needsDetails && lines.length > 1) {
     const nos = [...new Set(lines.map((d) => String(d.docket_no || '').trim()).filter(Boolean))];
     const found = await db('sss.sst_docket')
@@ -562,9 +885,74 @@ async function saveReceipt(payload = {}, company_code = null, userId = null) {
     }
     const existing = existingAny;
 
-    const recSum = needsDetails ? lines.reduce((s, d) => s + n(d.received_amt), 0) : n(header.received_amt);
-    const tdsSum = needsDetails ? lines.reduce((s, d) => s + n(d.tds_amt), 0) : n(header.tds_amt);
-    const dedSum = needsDetails ? lines.reduce((s, d) => s + n(d.deduction_amt), 0) : n(header.deduction_amt);
+    const wasTbb = existing && Number(existing.mr_reason) === 3;
+    if (existing && (tbbClear || wasTbb)) {
+      await removeMrAdjustments(trx, existing);
+    }
+
+    let billRows = [];
+    if (tbbClear) {
+      billRows = await selectedBillBalances(trx, pickedBills, header, loc, company_code);
+      if (!billRows.length) throw new Error('Select at least one bill to clear');
+    }
+
+    const collectionReceipt = mrReason === 4 || (mrReason === 3 && !tbbClear);
+    let recSum;
+    let billSum;
+    let tdsSum;
+    let dedSum;
+    let tdsBase = 0;
+    if (tbbClear) {
+      const headerNet = round2(n(header.received_amt));
+      const headerTds = round2(Math.max(0, n(header.tds_amt)));
+      const headerDed = round2(Math.max(0, n(header.deduction_amt)));
+      const headerBill = round2(headerNet + headerTds + headerDed);
+      const usedNet = round2(billRows.reduce((s, b) => s + n(b.net), 0));
+      const usedTds = round2(billRows.reduce((s, b) => s + n(b.tds), 0));
+      const usedDed = round2(billRows.reduce((s, b) => s + n(b.ded), 0));
+      const usedBill = round2(billRows.reduce((s, b) => s + n(b.balance), 0));
+      if (headerNet <= 0) throw new Error('Enter net received amount');
+      if (usedNet - headerNet > 0.009) {
+        throw new Error(`Net received of the selected bills (${usedNet.toFixed(2)}) cannot exceed the header net received (${headerNet.toFixed(2)})`);
+      }
+      if (usedTds - headerTds > 0.009) {
+        throw new Error(`TDS of the selected bills (${usedTds.toFixed(2)}) cannot exceed the header TDS (${headerTds.toFixed(2)})`);
+      }
+      if (usedDed - headerDed > 0.009) {
+        throw new Error(`Other deduction of the selected bills (${usedDed.toFixed(2)}) cannot exceed the header other deduction (${headerDed.toFixed(2)})`);
+      }
+      if (usedBill - headerBill > 0.009) {
+        throw new Error(`Bill amount of the selected bills (${usedBill.toFixed(2)}) cannot exceed the header bill amount (${headerBill.toFixed(2)})`);
+      }
+      recSum = headerNet;
+      tdsSum = headerTds;
+      dedSum = headerDed;
+      billSum = headerBill;
+      tdsBase = headerBill / 1.18;
+    } else {
+      tdsSum = needsDetails
+        ? lines.reduce((s, d) => s + n(d.tds_amt), 0)
+        : n(header.tds_amt);
+      dedSum = needsDetails
+        ? lines.reduce((s, d) => s + n(d.deduction_amt), 0)
+        : n(header.deduction_amt);
+      recSum = needsDetails ? lines.reduce((s, d) => s + n(d.received_amt), 0) : n(header.received_amt);
+      billSum = needsDetails
+        ? lines.reduce((s, d) => s + n(d.bill_amt) + n(d.sgst_amt) + n(d.cgst_amt) + n(d.igst_amt), 0)
+        : collectionReceipt
+          ? recSum + tdsSum + dedSum
+          : n(header.bill_amt);
+    }
+    if (!tbbClear) {
+      tdsBase = needsDetails
+        ? lines.reduce((s, d) => s + n(d.bill_amt), 0)
+        : collectionReceipt
+          ? billSum / 1.18
+          : 0;
+    }
+    const tdsRate = needsDetails || collectionReceipt || tbbClear
+      ? (tdsBase > 0 ? Math.round((tdsSum / tdsBase) * 10000) / 100 : 0)
+      : n(header.tds_rate);
 
     const hdr = {
       company_code: company_code || null,
@@ -584,6 +972,8 @@ async function saveReceipt(payload = {}, company_code = null, userId = null) {
       received_amt: Math.round(recSum * 100) / 100,
       tds_amt: Math.round(tdsSum * 100) / 100,
       deduction_amt: Math.round(dedSum * 100) / 100,
+      bill_amt: Math.round(billSum * 100) / 100,
+      tds_rate: Math.round(tdsRate * 100) / 100,
       remarks: header.remarks || null,
       modified_by: userId || null,
       modified_on: new Date(),
@@ -682,6 +1072,37 @@ async function saveReceipt(payload = {}, company_code = null, userId = null) {
       if (detailRows.length) await trx('sss.sst_mr_dtl').insert(detailRows);
     }
 
+    if (tbbClear) {
+      adjustment = await clearSelectedBills(trx, {
+        loc,
+        saved,
+        header,
+        company_code: hdr.company_code,
+        userId,
+        billRows,
+        received: recSum,
+      });
+      const detailRows = billRows.map((b, i) => ({
+        company_code: hdr.company_code,
+        loc_code: loc,
+        mr_no: saved.mr_no,
+        mr_date: saved.mr_date,
+        sr_no: i + 1,
+        invoice_no: n(b.invoice_no) || 0,
+        invoice_date: toDate(b.invoice_date),
+        invoice_loc: b.invoice_loc,
+        bill_amt: n(b.taxable),
+        sgst_amt: n(b.sgst),
+        cgst_amt: n(b.cgst),
+        igst_amt: n(b.igst),
+        received_amt: n(b.net),
+        tds_amt: n(b.tds),
+        deduction_amt: n(b.ded),
+        created_by: userId || null,
+      }));
+      if (detailRows.length) await trx('sss.sst_mr_dtl').insert(detailRows);
+    }
+
     await trx.commit();
     const detailsOut = await getDetails(saved.mr_no, saved.mr_date, saved.loc_code);
     return { header: saved, details: detailsOut, invoice, adjustment };
@@ -710,30 +1131,12 @@ async function deleteReceipt(mrNo, mrDate, loc_code, tenantId) {
       .where({ loc_code: loc, mr_no: existing.mr_no })
       .andWhereRaw('CAST(mr_date AS DATE) = CAST(? AS DATE)', [existing.mr_date]);
     const bill = details.find((d) => n(d.invoice_no));
-    const links = await trx('sss.sst_bill_adj_dtl')
-      .whereRaw('UPPER(TRIM(mr_no::text)) = UPPER(TRIM(?))', [existing.mr_no])
-      .andWhereRaw('CAST(mr_date AS DATE) = CAST(? AS DATE)', [existing.mr_date])
-      .andWhereRaw('UPPER(TRIM(COALESCE(mr_loc, \'\'))) = UPPER(TRIM(?))', [loc]);
-    for (const link of links) {
-      await trx('sss.sst_bill_adj_dtl').where({ record_id: link.record_id }).del();
-      const left = await trx('sss.sst_bill_adj_dtl')
-        .whereRaw('UPPER(TRIM(adj_no::text)) = UPPER(TRIM(?))', [link.adj_no])
-        .andWhereRaw('CAST(adj_date AS DATE) = CAST(? AS DATE)', [link.adj_date])
-        .andWhereRaw('UPPER(TRIM(loc_code::text)) = UPPER(TRIM(?))', [link.loc_code])
-        .first();
-      if (!left) {
-        await trx('sss.sst_bill_adj_hdr')
-          .whereRaw('UPPER(TRIM(adj_no::text)) = UPPER(TRIM(?))', [link.adj_no])
-          .andWhereRaw('CAST(adj_date AS DATE) = CAST(? AS DATE)', [link.adj_date])
-          .andWhereRaw('UPPER(TRIM(loc_code::text)) = UPPER(TRIM(?))', [link.loc_code])
-          .del();
-      }
-    }
+    await removeMrAdjustments(trx, existing);
     await trx('sss.sst_mr_dtl')
       .where({ loc_code: loc, mr_no: existing.mr_no })
       .andWhereRaw('CAST(mr_date AS DATE) = CAST(? AS DATE)', [existing.mr_date])
       .del();
-    if (bill) {
+    if (bill && (Number(existing.mr_reason) === 1 || Number(existing.mr_reason) === 2)) {
       const stillUsed = await trx('sss.sst_mr_dtl')
         .whereRaw('CAST(invoice_no AS INTEGER) = CAST(? AS INTEGER)', [bill.invoice_no])
         .andWhereRaw('CAST(invoice_date AS DATE) = CAST(? AS DATE)', [bill.invoice_date])
@@ -764,6 +1167,7 @@ async function deleteReceipt(mrNo, mrDate, loc_code, tenantId) {
 
 module.exports = {
   listBanks,
+  getPendingCustomers,
   getOutstandingDockets,
   getByNumber,
   saveReceipt,

@@ -33,10 +33,10 @@ const statusText = (stage, bucket) => {
   return `Delivered · ${when}`;
 };
 
-const PERIOD_LABEL = { today: "Today", week: "Last 7 days", month: "This month", fy: "This FY" };
+const PERIOD_LABEL = { today: "Today", week: "Last 7 days", last: "Last month", month: "This month", fy: "This FY" };
 
 const sliceLabel = (slice) => {
-  if (slice === "all") return "Delivered dockets";
+  if (slice === "all") return "Deliveries";
   if (slice === "delivered") return "Delivered";
   if (slice === "delivered_nopod") return "Delivered without POD";
   if (slice === "pending") return "Arrived and undelivered";
@@ -223,7 +223,7 @@ export default function DeliveryDrill({ open, onClose, start = null }) {
       <div className="ordHead">
         <div>
           <div className="ordHead__kicker">Deliveries</div>
-          <h2>{focus ? focus.title : "Delivered dockets"}</h2>
+          <h2>{focus ? focus.title : "Deliveries"}</h2>
           <p>
             {board?.fyLabel || "This FY"} from {showDate(board?.fyStart) || "1 Apr"} to {showDate(board?.asOf) || "today"}.
             Delivered periods follow the delivery date. Arrived and undelivered periods follow the unloading arrival at the destination.

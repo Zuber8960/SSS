@@ -728,8 +728,9 @@ const getInTransitDockets = async (tenant_id) => {
 const ORDER_PERIODS = [
   ['today', 'ddt = asof.today'],
   ['week', 'ddt >= asof.today - 6'],
+  ['last', "ddt >= (date_trunc('month', asof.today) - interval '1 month')::date AND ddt < date_trunc('month', asof.today)::date"],
   ['month', "ddt >= date_trunc('month', asof.today)::date"],
-  ['fy', 'TRUE'],
+  ['fy', 'ddt >= fy.start'],
 ];
 const ORDER_LANES = ['FTL', 'PTL'];
 const ORDER_METRICS = [
@@ -776,7 +777,7 @@ const orderBoardSql = `
     CROSS JOIN fy
     WHERE d.tenant_id = ?
       AND d.record_status = 0
-      AND d.docket_date::date >= fy.start
+      AND d.docket_date::date >= LEAST(fy.start, (date_trunc('month', fy.today) - interval '1 month')::date)
       AND d.docket_date::date <= fy.today
   )
 `;
@@ -814,7 +815,7 @@ const getOrderBoard = async (tenant_id) => {
       LEFT JOIN base ON TRUE
   `, [tenant_id]);
   const row = result.rows?.[0] || {};
-  const labels = { today: 'Today', week: 'Last 7 days', month: 'This month', fy: 'This FY' };
+  const labels = { today: 'Today', week: 'Last 7 days', last: 'Last month', month: 'This month', fy: 'This FY' };
   const periods = ORDER_PERIODS.map(([key]) => {
     const ftl = laneBucket(row, key, 'FTL');
     const ptl = laneBucket(row, key, 'PTL');
@@ -832,8 +833,9 @@ const getOrderBoard = async (tenant_id) => {
 const ORDER_PERIOD_SQL = {
   today: 'd.docket_date::date = (SELECT today FROM asof)',
   week: 'd.docket_date::date >= (SELECT today FROM asof) - 6',
+  last: "d.docket_date::date >= (date_trunc('month', (SELECT today FROM asof)) - interval '1 month')::date AND d.docket_date::date < date_trunc('month', (SELECT today FROM asof))::date",
   month: "d.docket_date::date >= date_trunc('month', (SELECT today FROM asof))::date",
-  fy: 'TRUE',
+  fy: 'd.docket_date::date >= (SELECT start FROM fy)',
 };
 const ORDER_LANE_SQL = {
   FTL: "UPPER(TRIM(COALESCE(d.docket_load_type, ''))) = 'FTL'",
@@ -904,7 +906,7 @@ const getOrderDockets = async (tenant_id, { period = 'fy', lane = 'all', slice =
       LEFT JOIN sss.ssm_business_partner cnee ON cnee.record_id = d.cnee_id
       WHERE d.tenant_id = ?
         AND d.record_status = 0
-        AND d.docket_date::date >= fy.start
+        AND d.docket_date::date >= LEAST(fy.start, (date_trunc('month', fy.today) - interval '1 month')::date)
         AND d.docket_date::date <= fy.today
         AND ${periodSql}
         AND ${laneSql}
@@ -1013,12 +1015,12 @@ const DESPATCH_FLAGGED_SQL = `
       AND d.record_status = 0
       AND d.docket_date::date <= fy.today
       AND (
-        d.docket_date::date >= fy.start
+        d.docket_date::date >= LEAST(fy.start, (date_trunc('month', fy.today) - interval '1 month')::date)
         OR EXISTS (
           SELECT 1
             FROM sss.sst_unloading_dtl u
            WHERE u.docket_no = d.docket_no
-             AND u.arrival_date::date >= fy.start
+             AND u.arrival_date::date >= LEAST(fy.start, (date_trunc('month', fy.today) - interval '1 month')::date)
              AND u.arrival_date::date <= fy.today
              AND UPPER(TRIM(COALESCE(u.unld_loc_code, ''))) <> UPPER(TRIM(COALESCE(d.docket_loc, '')))
         )
@@ -1127,7 +1129,7 @@ const despatchLane = (row, period, lane) => {
   return { origin, hub, dest, total: origin.total };
 };
 
-const DESPATCH_SLAB_PERIODS = ['today', 'week', 'month', 'fy'];
+const DESPATCH_SLAB_PERIODS = ['today', 'week', 'last', 'month', 'fy'];
 
 const despatchDateExpr = (source) => (
   source === 'hub' ? 'hub_ready' : source === 'dest' ? 'COALESCE(dest_ready, dest_date)' : 'ddt'
@@ -1139,6 +1141,7 @@ const despatchPeriodSql = (period, dateExpr) => {
   if (period === 'today') return `${dateExpr} = ${today}`;
   if (period === 'week') return `${dateExpr} >= ${today} - 6 AND ${dateExpr} <= ${today}`;
   if (period === 'month') return `${dateExpr} >= date_trunc('month', ${today})::date AND ${dateExpr} <= ${today}`;
+  if (period === 'last') return `${dateExpr} >= (date_trunc('month', ${today}) - interval '1 month')::date AND ${dateExpr} < date_trunc('month', ${today})::date`;
   return `${dateExpr} >= ${start} AND ${dateExpr} <= ${today}`;
 };
 
@@ -1163,7 +1166,7 @@ const getDespatchBoard = async (tenant_id) => {
       LEFT JOIN base ON TRUE
   `, [tenant_id]);
   const row = result.rows?.[0] || {};
-  const labels = { today: 'Today', week: 'Last 7 days', month: 'This month', fy: 'This FY' };
+  const labels = { today: 'Today', week: 'Last 7 days', last: 'Last month', month: 'This month', fy: 'This FY' };
   const periods = DESPATCH_SLAB_PERIODS.map((key) => {
     const ftl = despatchLane(row, key, 'FTL');
     const ptl = despatchLane(row, key, 'PTL');
@@ -1286,10 +1289,10 @@ const VEHICLE_SQL = `
       AND NULLIF(TRIM(COALESCE(mh.desp_veh_no, '')), '') IS NOT NULL
       AND mh.mnf_date::date <= fy.today
       AND (
-        mh.mnf_date::date >= fy.start
+        mh.mnf_date::date >= LEAST(fy.start, (date_trunc('month', fy.today) - interval '1 month')::date)
         OR (
           mh.mnf_arrival_time IS NOT NULL
-          AND timezone('Asia/Kolkata', mh.mnf_arrival_time)::date >= fy.start
+          AND timezone('Asia/Kolkata', mh.mnf_arrival_time)::date >= LEAST(fy.start, (date_trunc('month', fy.today) - interval '1 month')::date)
           AND timezone('Asia/Kolkata', mh.mnf_arrival_time)::date <= fy.today
         )
       )
@@ -1314,6 +1317,7 @@ const VEHICLE_SQL = `
 const VEHICLE_PERIODS = [
   ['today', 'today'],
   ['week', 'week'],
+  ['last', 'last'],
   ['month', 'month'],
   ['fy', 'fy'],
 ];
@@ -1324,6 +1328,7 @@ const vehiclePeriodSql = (period, dateExpr) => {
   if (period === 'today') return `${dateExpr} = ${today}`;
   if (period === 'week') return `${dateExpr} >= ${today} - 6 AND ${dateExpr} <= ${today}`;
   if (period === 'month') return `${dateExpr} >= date_trunc('month', ${today})::date AND ${dateExpr} <= ${today}`;
+  if (period === 'last') return `${dateExpr} >= (date_trunc('month', ${today}) - interval '1 month')::date AND ${dateExpr} < date_trunc('month', ${today})::date`;
   return `${dateExpr} >= ${start} AND ${dateExpr} <= ${today}`;
 };
 
@@ -1356,7 +1361,7 @@ const getVehicleBoard = async (tenant_id) => {
   `, [tenant_id]);
   const row = result.rows?.[0] || {};
   const fyYear = Number(row.fy_year || 0);
-  const labels = { today: 'Today', week: 'Last 7 days', month: 'This month', fy: 'This FY' };
+  const labels = { today: 'Today', week: 'Last 7 days', last: 'Last month', month: 'This month', fy: 'This FY' };
   const periods = VEHICLE_PERIODS.map(([key]) => ({
     key,
     label: labels[key],
@@ -1411,6 +1416,7 @@ const DELIVERY_PENDING_BUCKETS = ['same', 'last', 'd2', 'over'];
 const DELIVERY_PERIODS = [
   ['today', 'Today'],
   ['week', 'Last 7 days'],
+  ['last', 'Last month'],
   ['month', 'This month'],
   ['fy', 'This FY'],
 ];
@@ -1472,12 +1478,12 @@ const DELIVERY_SQL = `
       AND d.record_status = 0
       AND d.docket_date::date <= fy.today
       AND (
-        d.docket_date::date >= fy.start
+        d.docket_date::date >= LEAST(fy.start, (date_trunc('month', fy.today) - interval '1 month')::date)
         OR EXISTS (
           SELECT 1
             FROM sss.sst_unloading_dtl u
            WHERE u.docket_no = d.docket_no
-             AND u.arrival_date::date >= fy.start
+             AND u.arrival_date::date >= LEAST(fy.start, (date_trunc('month', fy.today) - interval '1 month')::date)
              AND u.arrival_date::date <= fy.today
              AND UPPER(TRIM(COALESCE(u.unld_loc_code, ''))) = UPPER(TRIM(COALESCE(d.docket_to_loc, '')))
         )
@@ -1485,7 +1491,7 @@ const DELIVERY_SQL = `
           SELECT 1
             FROM sss.sst_dly_note dn
            WHERE dn.docket_no = d.docket_no
-             AND dn.dly_date::date >= fy.start
+             AND dn.dly_date::date >= LEAST(fy.start, (date_trunc('month', fy.today) - interval '1 month')::date)
              AND dn.dly_date::date <= fy.today
              AND LOWER(TRIM(COALESCE(dn.delivery_status, ''))) = 'delivered'
         )
@@ -1518,6 +1524,7 @@ const deliveryPeriodSql = (period, dateExpr) => {
   if (period === 'today') return `${dateExpr} = ${today}`;
   if (period === 'week') return `${dateExpr} >= ${today} - 6 AND ${dateExpr} <= ${today}`;
   if (period === 'month') return `${dateExpr} >= date_trunc('month', ${today})::date AND ${dateExpr} <= ${today}`;
+  if (period === 'last') return `${dateExpr} >= (date_trunc('month', ${today}) - interval '1 month')::date AND ${dateExpr} < date_trunc('month', ${today})::date`;
   return `${dateExpr} >= ${start} AND ${dateExpr} <= ${today}`;
 };
 
@@ -1619,6 +1626,14 @@ const REVENUE_PERIODS = [
   ['month', 'This month'],
   ['fy', 'This FY'],
 ];
+const REVENUE_BOARD_PERIODS = [
+  ['today', 'Today'],
+  ['week', 'Last 7 days'],
+  ['last', 'Last month'],
+  ['month', 'This month'],
+  ['fy', 'This FY'],
+];
+const COLLECTION_HIRE_PERIODS = REVENUE_BOARD_PERIODS;
 
 const REVENUE_SQL = `
   WITH asof AS (
@@ -1646,7 +1661,9 @@ const REVENUE_SQL = `
         WHEN UPPER(TRIM(COALESCE(d.docket_pay_type, ''))) IN ('PAID', 'PAID BASIS') THEN 'paid'
         WHEN UPPER(TRIM(COALESCE(d.docket_pay_type, ''))) = 'TBB' THEN 'tbb'
       END AS pay,
-      ROUND(COALESCE(d.docket_tot_amt, 0)::numeric, 2) AS amt,
+      ROUND(COALESCE(chg.amt, d.docket_tot_amt, 0)::numeric, 2) AS amt,
+      ROUND(COALESCE(d.docket_act_wt, 0)::numeric, 2) AS act_wt,
+      ROUND(COALESCE(d.docket_chrg_wt, 0)::numeric, 2) AS chrg_wt,
       cnor.bp_name AS cnor_name,
       cnee.bp_name AS cnee_name,
       bill.invoice_no,
@@ -1656,6 +1673,13 @@ const REVENUE_SQL = `
     CROSS JOIN fy
     LEFT JOIN sss.ssm_business_partner cnor ON cnor.record_id = d.cnor_id
     LEFT JOIN sss.ssm_business_partner cnee ON cnee.record_id = d.cnee_id
+    LEFT JOIN LATERAL (
+      SELECT SUM(COALESCE(c.charge_amt, 0)) AS amt
+        FROM sss.sst_docket_charges c
+       WHERE c.docket_no = d.docket_no
+         AND COALESCE(c.record_status, 0) = 0
+         AND (c.tenant_id = d.tenant_id OR (c.tenant_id IS NULL AND d.tenant_id = 1))
+    ) chg ON TRUE
     LEFT JOIN LATERAL (
       SELECT
         STRING_AGG(DISTINCT h.invoice_no::text, ', ' ORDER BY h.invoice_no::text) AS invoice_no,
@@ -1671,7 +1695,7 @@ const REVENUE_SQL = `
     WHERE d.tenant_id = ?
       AND d.record_status = 0
       AND d.docket_date::date <= fy.today
-      AND d.docket_date::date >= fy.start
+      AND d.docket_date::date >= LEAST(fy.start, (date_trunc('month', fy.today) - interval '1 month')::date)
   ),
   scored AS (
     SELECT * FROM flagged WHERE pay IS NOT NULL
@@ -1684,6 +1708,7 @@ const revenuePeriodSql = (period) => {
   if (period === 'today') return `ddt = ${today}`;
   if (period === 'week') return `ddt >= ${today} - 6 AND ddt <= ${today}`;
   if (period === 'month') return `ddt >= date_trunc('month', ${today})::date AND ddt <= ${today}`;
+  if (period === 'last') return `ddt >= (date_trunc('month', ${today}) - interval '1 month')::date AND ddt < date_trunc('month', ${today})::date`;
   return `ddt >= ${start} AND ddt <= ${today}`;
 };
 
@@ -1699,6 +1724,8 @@ const tbbSide = (row, period) => {
   side.billedCount = Number(row?.[`${period}_tbb_billed_count`] || 0);
   side.unbilledCount = Number(row?.[`${period}_tbb_unbilled_count`] || 0);
   side.totalCount = side.billedCount + side.unbilledCount;
+  side.actWt = Number(row?.[`${period}_tbb_act`] || 0);
+  side.chrgWt = Number(row?.[`${period}_tbb_chrg`] || 0);
   return side;
 };
 
@@ -1706,6 +1733,8 @@ const cashSide = (row, period, pay) => {
   const amount = revenueSide(row, period, pay).total;
   return {
     count: Number(row?.[`${period}_${pay}_count`] || 0),
+    actWt: Number(row?.[`${period}_${pay}_act`] || 0),
+    chrgWt: Number(row?.[`${period}_${pay}_chrg`] || 0),
     amount,
     total: amount,
   };
@@ -1724,22 +1753,28 @@ const revenueMonthKey = (period) => {
 
 const getRevenueBoard = async (tenant_id) => {
   const selects = [
-    ...REVENUE_PERIODS.flatMap(([period]) =>
+    ...REVENUE_BOARD_PERIODS.flatMap(([period]) =>
       REVENUE_PAYS.flatMap((pay) =>
         REVENUE_BUCKETS.map((bucket) =>
           `ROUND(COALESCE(SUM(amt) FILTER (WHERE pay = '${pay}' AND billed = ${bucket === 'billed'} AND ${revenuePeriodSql(period)}), 0), 2) AS ${period}_${pay}_${bucket}`
         )
       )
     ),
-    ...REVENUE_PERIODS.flatMap(([period]) =>
+    ...REVENUE_BOARD_PERIODS.flatMap(([period]) =>
       ['topay', 'paid'].map((pay) =>
         `COUNT(*) FILTER (WHERE pay = '${pay}' AND ${revenuePeriodSql(period)})::int AS ${period}_${pay}_count`
       )
     ),
-    ...REVENUE_PERIODS.flatMap(([period]) =>
+    ...REVENUE_BOARD_PERIODS.flatMap(([period]) =>
       REVENUE_BUCKETS.map((bucket) =>
         `COUNT(*) FILTER (WHERE pay = 'tbb' AND billed = ${bucket === 'billed'} AND ${revenuePeriodSql(period)})::int AS ${period}_tbb_${bucket}_count`
       )
+    ),
+    ...REVENUE_BOARD_PERIODS.flatMap(([period]) =>
+      REVENUE_PAYS.flatMap((pay) => [
+        `ROUND(COALESCE(SUM(act_wt) FILTER (WHERE pay = '${pay}' AND ${revenuePeriodSql(period)}), 0), 2) AS ${period}_${pay}_act`,
+        `ROUND(COALESCE(SUM(chrg_wt) FILTER (WHERE pay = '${pay}' AND ${revenuePeriodSql(period)}), 0), 2) AS ${period}_${pay}_chrg`,
+      ])
     ),
   ].join(',\n');
   const result = await db.raw(`
@@ -1759,12 +1794,20 @@ const getRevenueBoard = async (tenant_id) => {
     SELECT to_char(gs.month_start::date, 'YYYY-MM') AS month_key,
            ROUND(COALESCE(SUM(s.amt) FILTER (WHERE s.pay = 'topay'), 0), 2) AS topay,
            COUNT(*) FILTER (WHERE s.pay = 'topay')::int AS topay_count,
+           ROUND(COALESCE(SUM(s.act_wt) FILTER (WHERE s.pay = 'topay'), 0), 2) AS topay_act,
+           ROUND(COALESCE(SUM(s.chrg_wt) FILTER (WHERE s.pay = 'topay'), 0), 2) AS topay_chrg,
            ROUND(COALESCE(SUM(s.amt) FILTER (WHERE s.pay = 'paid'), 0), 2) AS paid,
            COUNT(*) FILTER (WHERE s.pay = 'paid')::int AS paid_count,
+           ROUND(COALESCE(SUM(s.act_wt) FILTER (WHERE s.pay = 'paid'), 0), 2) AS paid_act,
+           ROUND(COALESCE(SUM(s.chrg_wt) FILTER (WHERE s.pay = 'paid'), 0), 2) AS paid_chrg,
            ROUND(COALESCE(SUM(s.amt) FILTER (WHERE s.pay = 'tbb' AND s.billed), 0), 2) AS tbb_billed,
            COUNT(*) FILTER (WHERE s.pay = 'tbb' AND s.billed)::int AS tbb_billed_count,
            ROUND(COALESCE(SUM(s.amt) FILTER (WHERE s.pay = 'tbb' AND NOT s.billed), 0), 2) AS tbb_unbilled,
-           COUNT(*) FILTER (WHERE s.pay = 'tbb' AND NOT s.billed)::int AS tbb_unbilled_count
+           COUNT(*) FILTER (WHERE s.pay = 'tbb' AND NOT s.billed)::int AS tbb_unbilled_count,
+           ROUND(COALESCE(SUM(s.act_wt) FILTER (WHERE s.pay = 'tbb'), 0), 2) AS tbb_act,
+           ROUND(COALESCE(SUM(s.chrg_wt) FILTER (WHERE s.pay = 'tbb'), 0), 2) AS tbb_chrg,
+           ROUND(COALESCE(SUM(s.act_wt), 0), 2) AS act_wt,
+           ROUND(COALESCE(SUM(s.chrg_wt), 0), 2) AS chrg_wt
       FROM generate_series(
              (SELECT start FROM fy),
              (SELECT (start + interval '11 months')::date FROM fy),
@@ -1792,8 +1835,8 @@ const getRevenueBoard = async (tenant_id) => {
     return {
       key,
       label: `${monthNames[monthNo - 1] || key} ${year}`,
-      topay: { count: Number(item.topay_count || 0), amount: topay, total: topay },
-      paid: { count: Number(item.paid_count || 0), amount: paid, total: paid },
+      topay: { count: Number(item.topay_count || 0), amount: topay, total: topay, actWt: Number(item.topay_act || 0), chrgWt: Number(item.topay_chrg || 0) },
+      paid: { count: Number(item.paid_count || 0), amount: paid, total: paid, actWt: Number(item.paid_act || 0), chrgWt: Number(item.paid_chrg || 0) },
       tbb: {
         billed,
         unbilled,
@@ -1801,8 +1844,12 @@ const getRevenueBoard = async (tenant_id) => {
         billedCount,
         unbilledCount,
         totalCount: billedCount + unbilledCount,
+        actWt: Number(item.tbb_act || 0),
+        chrgWt: Number(item.tbb_chrg || 0),
       },
       count: Number(item.topay_count || 0) + Number(item.paid_count || 0) + billedCount + unbilledCount,
+      actWt: Number(item.act_wt || 0),
+      chrgWt: Number(item.chrg_wt || 0),
       total: Math.round((topay + paid + tbb) * 100) / 100,
     };
   });
@@ -1810,7 +1857,7 @@ const getRevenueBoard = async (tenant_id) => {
     asOf: row.as_of || '',
     fyStart: row.fy_start || '',
     fyLabel: fyYear ? `FY ${fyYear}-${String(fyYear + 1).slice(-2)}` : 'This FY',
-    periods: REVENUE_PERIODS.map(([key, label]) => ({
+    periods: REVENUE_BOARD_PERIODS.map(([key, label]) => ({
       key,
       label,
       topay: cashSide(row, key, 'topay'),
@@ -1831,7 +1878,7 @@ REVENUE_PAYS.forEach((pay) => {
 const getRevenueDockets = async (tenant_id, { period = 'fy', slice = 'all' } = {}) => {
   const sliceSql = REVENUE_SLICE_SQL[slice];
   const monthKey = revenueMonthKey(period);
-  const periodSql = REVENUE_PERIODS.some(([key]) => key === period)
+  const periodSql = REVENUE_BOARD_PERIODS.some(([key]) => key === period)
     ? revenuePeriodSql(period)
     : (monthKey ? revenueMonthSql(monthKey) : null);
   if (!sliceSql || !periodSql) {
@@ -1858,6 +1905,7 @@ const collectionPeriodSql = (period, col) => {
   if (period === 'today') return `${col} = ${today}`;
   if (period === 'week') return `${col} >= ${today} - 6 AND ${col} <= ${today}`;
   if (period === 'month') return `${col} >= date_trunc('month', ${today})::date AND ${col} <= ${today}`;
+  if (period === 'last') return `${col} >= (date_trunc('month', ${today}) - interval '1 month')::date AND ${col} < date_trunc('month', ${today})::date`;
   return `${col} >= ${start} AND ${col} <= ${today}`;
 };
 
@@ -1908,7 +1956,7 @@ const COLLECTION_SQL = `
     WHERE (h.tenant_id = ? OR (? = 1 AND h.tenant_id IS NULL))
       AND COALESCE(UPPER(TRIM(h.cancel_flag::text)), '') NOT IN ('Y', 'C', '1', 'TRUE')
       AND h.invoice_date::date <= fy.today
-      AND h.invoice_date::date >= fy.start
+      AND h.invoice_date::date >= LEAST(fy.start, (date_trunc('month', fy.today) - interval '1 month')::date)
   ),
   receipts AS (
     SELECT
@@ -1938,7 +1986,7 @@ const COLLECTION_SQL = `
     ) adj ON TRUE
     WHERE h.tenant_id = ?
       AND h.mr_date::date <= fy.today
-      AND h.mr_date::date >= fy.start
+      AND h.mr_date::date >= LEAST(fy.start, (date_trunc('month', fy.today) - interval '1 month')::date)
   ),
   facts AS (
     SELECT idt AS dt, 'bill'::text AS kind, bill_amt AS amt, submitted, realised, 0::numeric AS unadjusted
@@ -1950,7 +1998,7 @@ const COLLECTION_SQL = `
 `;
 
 const getCollectionBoard = async (tenant_id) => {
-  const selects = REVENUE_PERIODS.flatMap(([period]) => {
+  const selects = COLLECTION_HIRE_PERIODS.flatMap(([period]) => {
     const on = collectionPeriodSql(period, 'dt');
     return [
       `ROUND(COALESCE(SUM(amt) FILTER (WHERE kind = 'bill' AND ${on}), 0), 2) AS ${period}_raised`,
@@ -1979,7 +2027,7 @@ const getCollectionBoard = async (tenant_id) => {
     asOf: row.as_of || '',
     fyStart: row.fy_start || '',
     fyLabel: fyYear ? `FY ${fyYear}-${String(fyYear + 1).slice(-2)}` : 'This FY',
-    periods: REVENUE_PERIODS.map(([key, label]) => ({
+    periods: COLLECTION_HIRE_PERIODS.map(([key, label]) => ({
       key,
       label,
       raised: money(key, 'raised'),
@@ -2002,7 +2050,7 @@ const collectionSliceSql = (slice) => {
 };
 
 const getCollectionBills = async (tenant_id, { period = 'fy', slice = 'raised' } = {}) => {
-  if (!REVENUE_PERIODS.some(([key]) => key === period) || !['raised', 'submitted', 'unsubmitted', 'realised', 'outstanding'].includes(slice)) {
+  if (!COLLECTION_HIRE_PERIODS.some(([key]) => key === period) || !['raised', 'submitted', 'unsubmitted', 'realised', 'outstanding'].includes(slice)) {
     const error = new Error('Unknown collection slice');
     error.status = 400;
     throw error;
@@ -2129,12 +2177,12 @@ const HIRE_SQL = `
     WHERE (h.tenant_id = ? OR (? = 1 AND h.tenant_id IS NULL))
       AND h.record_status = 0
       AND h.vha_date::date <= fy.today
-      AND h.vha_date::date >= fy.start
+      AND h.vha_date::date >= LEAST(fy.start, (date_trunc('month', fy.today) - interval '1 month')::date)
   )
 `;
 
 const getHireBoard = async (tenant_id) => {
-  const selects = REVENUE_PERIODS.flatMap(([period]) => {
+  const selects = COLLECTION_HIRE_PERIODS.flatMap(([period]) => {
     const on = collectionPeriodSql(period, 'vdt');
     return [
       `COUNT(*) FILTER (WHERE ${on})::int AS ${period}_total_count`,
@@ -2163,7 +2211,7 @@ const getHireBoard = async (tenant_id) => {
     asOf: row.as_of || '',
     fyStart: row.fy_start || '',
     fyLabel: fyYear ? `FY ${fyYear}-${String(fyYear + 1).slice(-2)}` : 'This FY',
-    periods: REVENUE_PERIODS.map(([key, label]) => ({
+    periods: COLLECTION_HIRE_PERIODS.map(([key, label]) => ({
       key,
       label,
       total: side(key, 'total'),
@@ -2181,7 +2229,7 @@ const hireSliceSql = (slice) => {
 
 const getHireVouchers = async (tenant_id, { period = 'fy', slice = 'total' } = {}) => {
   const sliceKey = slice === 'hire' ? 'total' : slice;
-  if (!REVENUE_PERIODS.some(([key]) => key === period) || !['total', 'advance', 'balance'].includes(sliceKey)) {
+  if (!COLLECTION_HIRE_PERIODS.some(([key]) => key === period) || !['total', 'advance', 'balance'].includes(sliceKey)) {
     const error = new Error('Unknown lorry hire slice');
     error.status = 400;
     throw error;
@@ -2279,7 +2327,7 @@ const getEwbBills = async (tenant_id, { slice = 'today', side = 'undelivered' } 
 };
 
 const getCollectionReceipts = async (tenant_id, { period = 'fy', slice = 'receipt' } = {}) => {
-  if (!REVENUE_PERIODS.some(([key]) => key === period)) {
+  if (!COLLECTION_HIRE_PERIODS.some(([key]) => key === period)) {
     const error = new Error('Unknown collection period');
     error.status = 400;
     throw error;

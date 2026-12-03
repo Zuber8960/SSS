@@ -6,6 +6,9 @@ export const fetchMrBanks = () =>
 export const fetchOutstandingDockets = (params) =>
   Api.get('/moneyReceipt/outstanding', { params }).then((r) => r.data.data || []);
 
+export const fetchPendingCustomers = (params) =>
+  Api.get('/moneyReceipt/pending-customers', { params }).then((r) => r.data.data || []);
+
 export const fetchMoneyReceiptByNumber = (mrNo, locCode) =>
   Api.get(`/moneyReceipt/by-number/${encodeURIComponent(mrNo)}`, {
     params: locCode ? { loc_code: locCode } : {},

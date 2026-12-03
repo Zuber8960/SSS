@@ -17,6 +17,8 @@ CREATE TABLE IF NOT EXISTS sss.sst_mr_hdr (
   received_amt numeric(18,2) NOT NULL DEFAULT 0,
   tds_amt numeric(18,2) NOT NULL DEFAULT 0,
   deduction_amt numeric(18,2) NOT NULL DEFAULT 0,
+  bill_amt numeric(18,2) NOT NULL DEFAULT 0,
+  tds_rate numeric(8,2) NOT NULL DEFAULT 0,
   mr_reason smallint,
   remarks varchar(500),
   created_by varchar(50),

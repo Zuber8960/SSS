@@ -40,7 +40,7 @@ const num = (v) => {
 
 const round2 = (v) => Math.round(num(v) * 100) / 100;
 
-const MR_REASON = { 3: "BILL COLLECTION", 4: "OTHERS" };
+const MR_REASON = { 3: "BILL COLLECTION", 4: "ON ACCOUNT RECEIPT" };
 
 const emptySel = () => ({ type: "include", ids: new Set() });
 

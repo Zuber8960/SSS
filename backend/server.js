@@ -21,6 +21,8 @@ app.use(cors({
     'http://198.38.86.85:4000',
     "http://saralsamadhan.in",
     "https://saralsamadhan.in",
+    "http://erp.saralsamadhan.in",
+    "https://erp.saralsamadhan.in",
     process.env.FRONTEND_URL
   ],
   credentials: true

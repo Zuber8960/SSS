@@ -45,6 +45,21 @@ export const fetchCustRate = (payload) =>
 
 export const fetchChargeMaster = () => Api.get('/docket/charge-master').then(r => r.data.data || r.data || []);
 export const fetchCharges = (docketId) => Api.get(`/docket/${docketId}/charges`).then(r => r.data.data || r.data || []);
+export const fetchDocketRatesBulk = async (docketNos = []) => {
+  const nos = (Array.isArray(docketNos) ? docketNos : []).map((n) => String(n || "").trim()).filter(Boolean);
+  if (nos.length === 0) return [];
+  const chunkSize = 40;
+  const chunks = [];
+  for (let i = 0; i < nos.length; i += chunkSize) chunks.push(nos.slice(i, i + chunkSize));
+  const parts = await Promise.all(
+    chunks.map((chunk) =>
+      Api.get("/docket/rates-bulk", { params: { docket_nos: chunk.join(",") } })
+        .then((r) => r.data.data || r.data || [])
+        .catch(() => [])
+    )
+  );
+  return parts.flat();
+};
 export const fetchChargesBulk = async (docketNos = []) => {
   const nos = (Array.isArray(docketNos) ? docketNos : []).map((n) => String(n || "").trim()).filter(Boolean);
   if (nos.length === 0) return [];

@@ -20,10 +20,12 @@ import { printMoneyReceipt } from "../../components/common/MoneyReceiptPrint";
 import {
   fetchMrBanks,
   fetchOutstandingDockets,
+  fetchPendingCustomers,
   fetchMoneyReceiptByNumber,
   saveMoneyReceipt,
   deleteMoneyReceipt,
 } from "../../utils/moneyReceipt";
+import { fetchOpenBills, fetchOpenReceipts, saveBillAdjustment } from "../../utils/billAdjustment";
 import moment from "moment";
 
 const today = () => moment().format("YYYY-MM-DD");
@@ -43,10 +45,15 @@ const MR_REASONS = [
   { value: "1", label: "PAID BOOKING" },
   { value: "2", label: "TO PAY DELIVERY" },
   { value: "3", label: "BILL COLLECTION" },
-  { value: "4", label: "OTHERS" },
 ];
 
-const mrReasonLabel = (v) => MR_REASONS.find((r) => r.value === String(v))?.label || "";
+const TBB_ACTIONS = [
+  { value: "NEW", label: "ADD NEW MR" },
+  { value: "NEW_ADJUST", label: "ADD NEW MR AND ADJUST" },
+  { value: "ADJUST_OLD", label: "ADJUST OLD MR" },
+];
+
+const mrReasonLabel = (v) => MR_REASONS.find((r) => r.value === String(v))?.label || (String(v) === "4" ? "BILL COLLECTION" : "");
 
 const CUST_COLS = "72px 120px minmax(180px, 1fr) 72px 150px";
 
@@ -57,10 +64,20 @@ const custCell = (extra = {}) => ({
   ...extra,
 });
 
+const inr = (value) => Number(value || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+const pendingSuffix = (option) => {
+  const count = Number(option?.pendingCount);
+  if (!count) return "";
+  const kind = option.pendingKind === "bills" ? (count === 1 ? "bill" : "bills") : (count === 1 ? "docket" : "dockets");
+  return ` (${count} ${kind} / ${inr(option.pendingAmt)})`;
+};
+
 const customerOptionLabel = (option) => {
   if (option == null) return "";
   if (typeof option === "string") return option;
-  return option.name || option.label || option.code || "";
+  const name = option.name || option.label || option.code || "";
+  return `${name}${pendingSuffix(option)}`;
 };
 
 const customerOptionKey = (option) => String(option?.value || option?.id || customerOptionLabel(option));
@@ -116,17 +133,26 @@ const CustomerPaper = forwardRef(function CustomerPaper(props, ref) {
 });
 
 const fieldSx = {
-  "& .MuiInputBase-root": { height: 30 },
-  "& .MuiInputBase-input": { fontSize: 11, fontWeight: 700, padding: "4px 8px" },
+  "& .MuiInputBase-root": { height: 22, minHeight: 22 },
+  "& .MuiOutlinedInput-root": { height: 22, minHeight: 22, paddingTop: 0, paddingBottom: 0 },
+  "& .MuiInputBase-input": { fontSize: 11, fontWeight: 700, padding: "1px 8px" },
   "& .MuiInputLabel-root": { fontSize: 11, fontWeight: 700 },
 };
 
 const MR_HEAD_CSS = `
-.mr-receipt-head .MuiInputBase-root { height: 30px; }
-.mr-receipt-head .MuiInputBase-input { font-size: 11px !important; font-weight: 700; padding: 4px 8px !important; }
+.mr-receipt-head .MuiFormControl-root { margin-top: 0; margin-bottom: 0; }
+.mr-receipt-head .MuiInputBase-root,
+.mr-receipt-head .MuiOutlinedInput-root { height: 22px; min-height: 22px; }
+.mr-receipt-head .MuiInputBase-input { font-size: 11px !important; font-weight: 700; padding: 1px 8px !important; }
 .mr-receipt-head .MuiInputLabel-root { font-size: 11px !important; font-weight: 700; }
-.mr-receipt-head .MuiSelect-select { font-size: 11px !important; min-height: 0 !important; padding-top: 4px !important; padding-bottom: 4px !important; }
-.mr-receipt-head .MuiAutocomplete-input { padding: 2px 4px !important; }
+.mr-receipt-head .MuiSelect-select { font-size: 11px !important; min-height: 0 !important; padding-top: 1px !important; padding-bottom: 1px !important; display: flex; align-items: center; }
+.mr-receipt-head .MuiAutocomplete-root .MuiOutlinedInput-root { padding: 0 6px !important; height: 22px; min-height: 22px; }
+.mr-receipt-head .MuiAutocomplete-input { padding: 0 4px !important; height: 20px !important; }
+.mr-receipt-head .mr-compact .MuiInputBase-root,
+.mr-receipt-head .mr-compact .MuiOutlinedInput-root { height: 22px; min-height: 22px; }
+.mr-receipt-head .mr-compact .MuiInputBase-input { font-size: 10px !important; padding: 1px 6px !important; }
+.mr-receipt-head .mr-compact .MuiInputLabel-root { font-size: 10px !important; }
+.mr-receipt-head .mr-compact .MuiSelect-select { font-size: 10px !important; padding-top: 1px !important; padding-bottom: 1px !important; }
 .mr-docket-grid .MuiDataGrid-columnHeaderTitle {
   white-space: pre-line !important;
   line-height: 1.05 !important;
@@ -192,6 +218,23 @@ const MR_HEAD_CSS = `
   text-overflow: ellipsis !important;
   white-space: nowrap !important;
 }
+.mr-docket-grid .MuiDataGrid-cell[data-field="balance_amt"],
+.mr-docket-grid .MuiDataGrid-cell[data-field="taxable_amt"],
+.mr-docket-grid .MuiDataGrid-cell[data-field="received_amt"],
+.mr-docket-grid .MuiDataGrid-cell[data-field="clear_amt"] {
+  justify-content: flex-end !important;
+  text-align: right !important;
+}
+.mr-docket-grid .MuiDataGrid-cell[data-field="balance_amt"] span,
+.mr-docket-grid .MuiDataGrid-cell[data-field="taxable_amt"] span,
+.mr-docket-grid .MuiDataGrid-cell[data-field="received_amt"] span,
+.mr-docket-grid .MuiDataGrid-cell[data-field="clear_amt"] span,
+.mr-docket-grid .MuiDataGrid-columnHeader[data-field="balance_amt"] .MuiDataGrid-columnHeaderTitle,
+.mr-docket-grid .MuiDataGrid-columnHeader[data-field="taxable_amt"] .MuiDataGrid-columnHeaderTitle,
+.mr-docket-grid .MuiDataGrid-columnHeader[data-field="received_amt"] .MuiDataGrid-columnHeaderTitle,
+.mr-docket-grid .MuiDataGrid-columnHeader[data-field="clear_amt"] .MuiDataGrid-columnHeaderTitle {
+  text-align: right !important;
+}
 `;
 
 const consignorKey = (row) => String(row?.cnor_id ?? "").trim();
@@ -229,8 +272,14 @@ const blankForm = (locations = []) => ({
   issuing_bank: "",
   receiver_bank: "",
   mr_reason: "",
+  mr_action: "",
+  old_mr: "",
   remarks: "",
   received_amt: "",
+  tds_amt: "",
+  deduction_amt: "",
+  bill_amt: "",
+  tds_rate: "",
 });
 
 const docketText = (key, label, minWidth) => ({ key, label, minWidth, align: "left", headerAlign: "left" });
@@ -253,6 +302,86 @@ const docketColumns = [
   docketAmt("deduction_amt", "Other\nDed", 88, { editable: true, type: "number" }),
   docketAmt("net_received", "Net\nReceived", 100),
 ];
+
+const openBillColumns = [
+  docketText("invoice_no", "Bill\nNo", 110),
+  docketText("invoice_date_text", "Bill\nDate", 100),
+  docketText("loc_code", "Branch", 72),
+  docketAmt("taxable_amt", "Taxable\nAmt", 96),
+  docketAmt("igst_amt", "IGST", 78),
+  docketAmt("cgst_amt", "CGST", 78),
+  docketAmt("sgst_amt", "SGST", 78),
+  docketAmt("bill_amt", "Bill\nAmt", 96),
+  docketAmt("tds_amt", "TDS", 78, { editable: true, type: "number" }),
+  docketAmt("deduction_amt", "Other\nDed", 88, { editable: true, type: "number" }),
+  docketAmt("net_received", "Net\nReceived", 100),
+  docketAmt("balance_amt", "Balance\nAmt", 100),
+];
+
+const openReceiptColumns = [
+  docketText("mr_no", "MR\nNo", 130),
+  docketText("mr_date_text", "MR\nDate", 100),
+  docketText("loc_code", "Branch", 72),
+  docketText("pay_mode", "Pay\nMode", 90),
+  docketAmt("received_amt", "Net\nReceived", 100),
+  docketAmt("tds_amt", "TDS", 80),
+  docketAmt("deduction_amt", "Other\nDed", 88),
+  docketAmt("bill_amt", "Bill\nAmt", 100),
+  docketAmt("clear_amt", "Balance", 110),
+];
+
+const buildAdjustLines = (receipts, bills) => {
+  if (!receipts.length || !bills.length) {
+    throw new Error("Select at least one receipt and one bill");
+  }
+  if (receipts.length > 1 && bills.length > 1) {
+    throw new Error("Many receipts cannot be adjusted against many bills. Select one receipt with many bills, or many receipts with one bill.");
+  }
+  const lines = [];
+  const takeMoney = (left, cap) => {
+    const amount = Math.round(Math.min(left, num(cap)) * 100) / 100;
+    return amount > 0.009 ? amount : 0;
+  };
+  if (receipts.length === 1) {
+    let left = num(receipts[0].clear_amt);
+    bills.forEach((b) => {
+      const take = takeMoney(left, b.balance_amt);
+      if (!take) return;
+      lines.push({
+        mr_no: receipts[0].mr_no,
+        mr_date: receipts[0].mr_date,
+        mr_loc: receipts[0].loc_code,
+        invoice_no: b.invoice_no,
+        invoice_date: b.invoice_date,
+        invoice_loc: b.loc_code,
+        mr_amt: fmt(receipts[0].clear_amt),
+        bill_amt: fmt(b.balance_amt),
+        adj_amt: fmt(take),
+      });
+      left = Math.round((left - take) * 100) / 100;
+    });
+  } else {
+    let left = num(bills[0].balance_amt);
+    receipts.forEach((m) => {
+      const take = takeMoney(left, m.clear_amt);
+      if (!take) return;
+      lines.push({
+        mr_no: m.mr_no,
+        mr_date: m.mr_date,
+        mr_loc: m.loc_code,
+        invoice_no: bills[0].invoice_no,
+        invoice_date: bills[0].invoice_date,
+        invoice_loc: bills[0].loc_code,
+        mr_amt: fmt(m.clear_amt),
+        bill_amt: fmt(bills[0].balance_amt),
+        adj_amt: fmt(take),
+      });
+      left = Math.round((left - take) * 100) / 100;
+    });
+  }
+  if (!lines.length) throw new Error("No amount left to adjust on the selected rows");
+  return lines;
+};
 
 const CHARGE_CODE_COL = {
   DK01: "freight",
@@ -416,6 +545,77 @@ const gstOnFreight = (freight, customer, branch) => {
   return { sgst_amt: fmt(half), cgst_amt: fmt(half), igst_amt: "0.00" };
 };
 
+const GST_RATE = 0.18;
+
+const headerCollectionBill = (received, tds, ded) =>
+  Math.round((num(received) + num(tds) + num(ded)) * 100) / 100;
+
+// TDS is charged on the amount excluding GST. A bill-collection total
+// includes 18% GST, so the base is that total divided by 1.18.
+const amountExcludingGst = (gstInclusive) => num(gstInclusive) / (1 + GST_RATE);
+
+const headerCollectionRate = (received, tds, ded) => {
+  const amount = amountExcludingGst(headerCollectionBill(received, tds, ded));
+  return amount > 0 ? (num(tds) / amount) * 100 : 0;
+};
+
+const collectionCapError = (rows, header) => {
+  const usedNet = rows.reduce((sum, row) => sum + num(row.net_received), 0);
+  const usedTds = rows.reduce((sum, row) => sum + num(row.tds_amt), 0);
+  const usedDed = rows.reduce((sum, row) => sum + num(row.deduction_amt), 0);
+  const usedBill = rows.reduce((sum, row) => sum + num(row.balance_amt), 0);
+  const checks = [
+    [usedNet, header.net, "Net received"],
+    [usedTds, header.tds, "TDS"],
+    [usedDed, header.ded, "Other deduction"],
+    [usedBill, header.bill, "Bill amount"],
+  ];
+  const over = checks.find(([used, cap]) => used - cap > 0.009);
+  if (!over) return "";
+  return `${over[2]} of the selected bills (${fmt(over[0])}) cannot exceed the header ${over[2].toLowerCase()} (${fmt(over[1])})`;
+};
+
+const applyBillNet = (row, tdsVal, dedVal) => {
+  const balance = Math.round(num(row.balance_amt) * 100) / 100;
+  let tds = Math.max(0, num(tdsVal));
+  let ded = Math.max(0, num(dedVal));
+  if (tds + ded > balance) {
+    if (tds > balance) {
+      tds = balance;
+      ded = 0;
+    } else {
+      ded = Math.round((balance - tds) * 100) / 100;
+    }
+  }
+  const net = Math.round((balance - tds - ded) * 100) / 100;
+  return {
+    ...row,
+    taxable_amt: fmt(row.taxable_amt),
+    igst_amt: fmt(row.igst_amt),
+    cgst_amt: fmt(row.cgst_amt),
+    sgst_amt: fmt(row.sgst_amt),
+    bill_amt: fmt(row.bill_amt),
+    balance_amt: fmt(balance),
+    tds_amt: fmt(tds),
+    deduction_amt: fmt(ded),
+    net_received: fmt(net),
+  };
+};
+
+const shapeBillRow = (b) => applyBillNet({
+  id: b.id || `${String(b.invoice_no ?? "").trim()}_${String(b.invoice_date || "").slice(0, 10)}_${String(b.loc_code || "").trim()}`,
+  invoice_no: b.invoice_no,
+  invoice_date: String(b.invoice_date || "").slice(0, 10),
+  invoice_date_text: billDateText(b.invoice_date),
+  loc_code: b.loc_code,
+  taxable_amt: b.taxable_amt,
+  igst_amt: b.igst_amt,
+  cgst_amt: b.cgst_amt,
+  sgst_amt: b.sgst_amt,
+  bill_amt: b.bill_amt,
+  balance_amt: b.balance_amt,
+}, b.tds_amt, b.deduction_amt);
+
 const applyNet = (row, tdsVal, dedVal) => {
   const freight = num(row.bill_amt);
   const gst = num(row.sgst_amt) + num(row.cgst_amt) + num(row.igst_amt);
@@ -448,6 +648,7 @@ export default function MoneyReceipt() {
   const { isLoading, showLoading, hideLoading } = useLoading();
   const [locations, setLocations] = useState([]);
   const [partners, setPartners] = useState([]);
+  const [pendingCustomers, setPendingCustomers] = useState([]);
   const [banks, setBanks] = useState([]);
   const [company, setCompany] = useState(null);
   const [form, setForm] = useState(() => blankForm());
@@ -456,6 +657,12 @@ export default function MoneyReceipt() {
   const [billLoading, setBillLoading] = useState(false);
   const [chargeMaster, setChargeMaster] = useState([]);
   const [selectedIds, setSelectedIds] = useState({ type: "include", ids: new Set() });
+  const [openBills, setOpenBills] = useState([]);
+  const [openReceipts, setOpenReceipts] = useState([]);
+  const [billSel, setBillSel] = useState({ type: "include", ids: new Set() });
+  const [mrSel, setMrSel] = useState({ type: "include", ids: new Set() });
+  const [presetBills, setPresetBills] = useState([]);
+  const [listTick, setListTick] = useState(0);
   const [editing, setEditing] = useState(null);
   const [editNoMode, setEditNoMode] = useState(false);
   const billRowsRef = useRef([]);
@@ -483,12 +690,30 @@ export default function MoneyReceipt() {
   );
   const paidFull = form.mr_reason === "1";
   const showDocketGrid = form.mr_reason === "1" || form.mr_reason === "2";
+  const collectionReceipt = form.mr_reason === "3";
+  const pendingReason = form.mr_reason === "1" || form.mr_reason === "2" || collectionReceipt;
+
+  useEffect(() => {
+    if (!pendingReason || !locCode || ((form.mr_reason === "1" || form.mr_reason === "2") && !form.mr_date)) {
+      setPendingCustomers([]);
+      return undefined;
+    }
+    let cancel = false;
+    fetchPendingCustomers({
+      loc_code: locCode,
+      mr_reason: form.mr_reason,
+      mr_date: form.mr_date,
+    })
+      .then((rows) => { if (!cancel) setPendingCustomers(Array.isArray(rows) ? rows : []); })
+      .catch(() => { if (!cancel) setPendingCustomers([]); });
+    return () => { cancel = true; };
+  }, [pendingReason, locCode, form.mr_reason, form.mr_date]);
 
   const toCustomerOption = (p) => {
     const name = String(p.bp_name || "").trim();
     const code = String(p.bp_grp_code ?? p.bp_code ?? "").trim();
     const loc = String(p.loc_code || "").split(" - ")[0].trim();
-    const town = String(p.bp_city || "").trim();
+    const town = String(p.bp_city || "").trim().toUpperCase();
     const id = String(p.record_id ?? p.bp_id ?? "").trim();
     return {
       value: id,
@@ -509,20 +734,36 @@ export default function MoneyReceipt() {
 
   const customerOptions = useMemo(() => {
     const loc = String(locCode || "").toUpperCase();
+    const pendingById = new Map((pendingCustomers || []).map((row) => [String(row.bp_id), row]));
+    const isCustomer = (p) => {
+      const type = String(p.bp_type ?? "").trim();
+      const typeName = String(p.bp_type_name || "").trim().toLowerCase();
+      return type !== "2" && typeName !== "supplier" && (p.bp_name || p.bp_grp_code || p.bp_code);
+    };
+    const withPending = (option) => {
+      const pend = pendingById.get(String(option.value));
+      if (!pend) return option;
+      return {
+        ...option,
+        pendingCount: pend.item_count,
+        pendingAmt: pend.amount,
+        pendingKind: pend.kind,
+      };
+    };
     const opts = partners
       .filter((p) => {
-        const type = String(p.bp_type ?? "").trim();
-        const typeName = String(p.bp_type_name || "").trim().toLowerCase();
-        if (type === "2" || typeName === "supplier") return false;
+        if (!isCustomer(p)) return false;
+        const id = String(p.record_id ?? p.bp_id ?? "");
+        if (pendingReason) return pendingById.has(id);
         const bpLoc = String(p.loc_code || "").split(" - ")[0].trim().toUpperCase();
-        return (!loc || !bpLoc || bpLoc === loc) && (p.bp_name || p.bp_grp_code || p.bp_code);
+        return !loc || !bpLoc || bpLoc === loc;
       })
-      .map(toCustomerOption)
+      .map((p) => withPending(toCustomerOption(p)))
       .filter((o) => o.value)
       .sort(byCustomerName);
     const selected = partners.find((p) => String(p.record_id ?? p.bp_id ?? "") === String(form.customer));
     if (selected) {
-      const opt = toCustomerOption(selected);
+      const opt = withPending(toCustomerOption(selected));
       if (opt.value && !opts.some((o) => o.value === opt.value)) opts.unshift(opt);
     }
     if (String(form.customer || "").startsWith("party:") && !opts.some((o) => o.value === form.customer)) {
@@ -541,12 +782,134 @@ export default function MoneyReceipt() {
       });
     }
     return opts.sort(byCustomerName);
-  }, [partners, locCode, form.customer, rows]);
+  }, [partners, locCode, form.customer, rows, pendingCustomers, pendingReason]);
 
   const selectedCustomer = useMemo(
     () => partners.find((p) => String(p.record_id ?? p.bp_id ?? "") === String(form.customer)) || null,
     [partners, form.customer]
   );
+
+  const tbbCollection = form.mr_reason === "3";
+  const tbbNew = tbbCollection && form.mr_action === "NEW";
+  const tbbAdjustNew = tbbCollection && form.mr_action === "NEW_ADJUST";
+  const tbbAdjustOld = tbbCollection && form.mr_action === "ADJUST_OLD";
+  const tbbEntry = tbbNew || tbbAdjustNew;
+  const tbbBills = tbbEntry || tbbAdjustOld;
+
+  useEffect(() => {
+    if (!tbbBills) return;
+    setBillSel({ type: "include", ids: new Set() });
+    setMrSel({ type: "include", ids: new Set() });
+  }, [tbbBills, form.customer, form.mr_action]);
+
+  useEffect(() => {
+    if (!tbbAdjustOld || !selectedCustomer || !locCode) {
+      setOpenReceipts([]);
+      return undefined;
+    }
+    let cancel = false;
+    fetchOpenReceipts({
+      loc_code: locCode,
+      bp_code: selectedCustomer.bp_grp_code || selectedCustomer.bp_code || "",
+      bp_name: selectedCustomer.bp_name || "",
+      bp_id: selectedCustomer.record_id ?? selectedCustomer.bp_id ?? "",
+    })
+      .then((rows) => {
+        if (cancel) return;
+        const branch = String(locCode).trim().toUpperCase();
+        const list = (Array.isArray(rows) ? rows : [])
+          .filter((r) => String(r.loc_code || "").trim().toUpperCase() === branch)
+          .map((r) => {
+            const received = num(r.received_amt);
+            const cashLeft = num(r.balance_amt);
+            const adjusted = r.adjusted_amt != null && r.adjusted_amt !== ""
+              ? num(r.adjusted_amt)
+              : Math.max(0, received - cashLeft);
+            const gross = Math.max(num(r.bill_amt), received + num(r.tds_amt) + num(r.deduction_amt));
+            return {
+              ...r,
+              mr_date_text: billDateText(r.mr_date),
+              received_amt: fmt(r.received_amt),
+              tds_amt: fmt(r.tds_amt),
+              deduction_amt: fmt(r.deduction_amt),
+              bill_amt: fmt(r.bill_amt),
+              clear_amt: fmt(Math.max(0, gross - adjusted)),
+            };
+          })
+          .filter((r) => num(r.clear_amt) > 0.009);
+        setOpenReceipts(list);
+      })
+      .catch(() => { if (!cancel) setOpenReceipts([]); });
+    return () => { cancel = true; };
+  }, [tbbAdjustOld, selectedCustomer, locCode, listTick]);
+
+  useEffect(() => {
+    if (!tbbBills || !selectedCustomer || !locCode) {
+      setOpenBills([]);
+      setBillSel({ type: "include", ids: new Set() });
+      return undefined;
+    }
+    let cancel = false;
+    const preset = presetBills;
+    fetchOpenBills({
+      loc_code: locCode,
+      bp_code: selectedCustomer.bp_grp_code || selectedCustomer.bp_code || "",
+      bp_name: selectedCustomer.bp_name || "",
+      bp_id: selectedCustomer.record_id ?? selectedCustomer.bp_id ?? "",
+    })
+      .then((rows) => {
+        if (cancel) return;
+        const branch = String(locCode).trim().toUpperCase();
+        const open = (Array.isArray(rows) ? rows : [])
+          .filter((r) => String(r.loc_code || "").trim().toUpperCase() === branch)
+          .map((r) => shapeBillRow(r));
+        const byId = new Map(open.map((r) => [r.id, r]));
+        preset.forEach((c) => {
+          byId.set(c.id || `${c.invoice_no}_${c.invoice_date}_${c.loc_code}`, shapeBillRow(c));
+        });
+        setOpenBills([...byId.values()]);
+        if (preset.length) {
+          setBillSel({
+            type: "include",
+            ids: new Set(preset.map((c) => c.id || `${c.invoice_no}_${c.invoice_date}_${c.loc_code}`)),
+          });
+        }
+      })
+      .catch(() => {
+        if (!cancel) {
+          setOpenBills([]);
+          setBillSel({ type: "include", ids: new Set() });
+        }
+      });
+    return () => { cancel = true; };
+  }, [tbbBills, selectedCustomer, locCode, presetBills, listTick]);
+
+  const billIdSet = billSel?.ids instanceof Set ? billSel.ids : new Set();
+  const selectedBillRows = openBills.filter((b) => billIdSet.has(b.id));
+  const selectedBillAmt = selectedBillRows.reduce((s, b) => s + num(b.balance_amt), 0);
+  const tbbTds = selectedBillRows.reduce((s, b) => s + num(b.tds_amt), 0);
+  const tbbDed = selectedBillRows.reduce((s, b) => s + num(b.deduction_amt), 0);
+  const tbbNet = selectedBillRows.reduce((s, b) => s + num(b.net_received), 0);
+  const entryHeader = {
+    net: num(form.received_amt),
+    tds: num(form.tds_amt),
+    ded: num(form.deduction_amt),
+    bill: headerCollectionBill(form.received_amt, form.tds_amt, form.deduction_amt),
+    rate: headerCollectionRate(form.received_amt, form.tds_amt, form.deduction_amt),
+  };
+  const entryRemain = {
+    net: entryHeader.net - (tbbEntry ? tbbNet : 0),
+    tds: entryHeader.tds - (tbbEntry ? tbbTds : 0),
+    ded: entryHeader.ded - (tbbEntry ? tbbDed : 0),
+    bill: entryHeader.bill - (tbbEntry ? selectedBillAmt : 0),
+  };
+  const mrIdSet = mrSel?.ids instanceof Set ? mrSel.ids : new Set();
+  const selectedReceiptRows = openReceipts.filter((r) => mrIdSet.has(r.id));
+  const selectedReceiptNet = selectedReceiptRows.reduce((s, r) => s + num(r.received_amt), 0);
+  const selectedReceiptTds = selectedReceiptRows.reduce((s, r) => s + num(r.tds_amt), 0);
+  const selectedReceiptDed = selectedReceiptRows.reduce((s, r) => s + num(r.deduction_amt), 0);
+  const selectedReceiptBill = selectedReceiptRows.reduce((s, r) => s + num(r.bill_amt), 0);
+  const selectedReceiptClear = selectedReceiptRows.reduce((s, r) => s + num(r.clear_amt), 0);
 
   const partnerFromRow = (row) => {
     if (!row) return null;
@@ -692,15 +1055,21 @@ export default function MoneyReceipt() {
     return rows.filter((r) => ids.has(r.id));
   }, [rows, selectedIds]);
 
-  const totals = useMemo(() => selectedRows.reduce((a, r) => {
-    a.sgst += num(r.sgst_amt);
-    a.cgst += num(r.cgst_amt);
-    a.igst += num(r.igst_amt);
-    a.tds += num(r.tds_amt);
-    a.ded += num(r.deduction_amt);
-    a.net += num(r.net_received);
-    return a;
-  }, { sgst: 0, cgst: 0, igst: 0, tds: 0, ded: 0, net: 0 }), [selectedRows]);
+  const totals = useMemo(() => {
+    const sum = selectedRows.reduce((a, r) => {
+      a.sgst += num(r.sgst_amt);
+      a.cgst += num(r.cgst_amt);
+      a.igst += num(r.igst_amt);
+      a.tds += num(r.tds_amt);
+      a.ded += num(r.deduction_amt);
+      a.net += num(r.net_received);
+      a.bill += num(r.bill_amt) + num(r.sgst_amt) + num(r.cgst_amt) + num(r.igst_amt);
+      a.taxable += num(r.bill_amt);
+      return a;
+    }, { sgst: 0, cgst: 0, igst: 0, tds: 0, ded: 0, net: 0, bill: 0, taxable: 0 });
+    sum.rate = sum.taxable > 0 ? (sum.tds / sum.taxable) * 100 : 0;
+    return sum;
+  }, [selectedRows]);
 
   const handleSetForm = (next) => {
     const prev = form;
@@ -708,7 +1077,68 @@ export default function MoneyReceipt() {
     if (String(updated.pay_mode || "") === "CASH" && String(prev.pay_mode || "") !== "CASH") {
       updated = { ...updated, chq_utr_no: "", chq_utr_date: "", issuing_bank: "", receiver_bank: "" };
     }
+    const reason = String(updated.mr_reason || "");
+    const prevReason = String(prev.mr_reason || "");
+    if (reason === "1" || reason === "2") {
+      updated = { ...updated, mr_action: reason, old_mr: "" };
+    } else if (reason !== "3") {
+      updated = { ...updated, mr_action: "", old_mr: "" };
+    } else if (prevReason !== "3") {
+      const action = String(updated.mr_action || "");
+      updated = {
+        ...updated,
+        mr_action: ["NEW", "NEW_ADJUST", "ADJUST_OLD"].includes(action) ? action : "",
+        old_mr: "",
+      };
+    } else if (String(updated.mr_action || "") !== String(prev.mr_action || "")) {
+      updated = { ...updated, old_mr: "" };
+    }
     setForm(updated);
+  };
+
+  const onBillCellChange = (id, field, value) => {
+    if (!["tds_amt", "deduction_amt"].includes(field)) return;
+    const nextRows = openBills.map((r) => {
+      if (r.id !== id) return r;
+      return applyBillNet(
+        r,
+        field === "tds_amt" ? value : r.tds_amt,
+        field === "deduction_amt" ? value : r.deduction_amt
+      );
+    });
+    if (tbbEntry) {
+      const ids = new Set(billIdSet);
+      ids.add(id);
+      const cap = collectionCapError(nextRows.filter((r) => ids.has(r.id)), entryHeader);
+      if (cap) {
+        showError(cap);
+        return;
+      }
+    }
+    setOpenBills(nextRows);
+    setBillSel((prev) => {
+      const already = prev?.ids instanceof Set ? prev.ids : new Set();
+      const ids = new Set(already);
+      ids.add(id);
+      return { type: "include", ids };
+    });
+  };
+
+  const onMrSelect = (sm) => {
+    const nextIds = sm?.ids instanceof Set ? sm.ids : new Set([...(sm?.ids ?? sm ?? [])]);
+    setMrSel({ type: "include", ids: nextIds });
+  };
+
+  const onBillSelect = (sm) => {
+    const nextIds = sm?.ids instanceof Set ? sm.ids : new Set([...(sm?.ids ?? sm ?? [])]);
+    if (tbbEntry) {
+      const cap = collectionCapError(openBills.filter((r) => nextIds.has(r.id)), entryHeader);
+      if (cap) {
+        showError(cap);
+        return;
+      }
+    }
+    setBillSel({ type: "include", ids: nextIds });
   };
 
   const onSelect = (sm) => {
@@ -759,6 +1189,9 @@ export default function MoneyReceipt() {
     setForm(blankForm(locations));
     setRows([]);
     setBillRows([]);
+    setOpenBills([]);
+    setBillSel({ type: "include", ids: new Set() });
+    setPresetBills([]);
     setSelectedIds({ type: "include", ids: new Set() });
     setEditing(null);
     setEditNoMode(false);
@@ -797,11 +1230,21 @@ export default function MoneyReceipt() {
         chq_utr_date: hdr.chq_utr_date ? moment(hdr.chq_utr_date).format("YYYY-MM-DD") : "",
         issuing_bank: hdr.issuing_bank || "",
         receiver_bank: hdr.receiver_bank || "",
-        mr_reason: hdr.mr_reason != null && hdr.mr_reason !== "" ? String(hdr.mr_reason) : "",
+        mr_reason: hdr.mr_reason != null && hdr.mr_reason !== "" ? (String(hdr.mr_reason) === "4" ? "3" : String(hdr.mr_reason)) : "",
+        mr_action: (String(hdr.mr_reason) === "1" || String(hdr.mr_reason) === "2")
+          ? String(hdr.mr_reason)
+          : (String(hdr.mr_reason) === "3" || String(hdr.mr_reason) === "4")
+            ? ((data.cleared_bills || hdr.cleared_bills || []).length ? "NEW_ADJUST" : "NEW")
+            : "",
+        old_mr: "",
         remarks: hdr.remarks || "",
         received_amt: fmt(hdr.received_amt),
+        tds_amt: fmt(hdr.tds_amt),
+        deduction_amt: fmt(hdr.deduction_amt),
+        bill_amt: fmt(hdr.bill_amt),
+        tds_rate: fmt(hdr.tds_rate),
       });
-      const mapped = details
+      const mapped = String(hdr.mr_reason) === "3" ? [] : details
         .filter((d) => d.docket_no || d.invoice_no)
         .map((d) => applyNet({
           id: `${d.docket_no || d.invoice_no}_${moment(d.docket_date || d.invoice_date).format("YYYY-MM-DD")}_${d.docket_loc || d.invoice_loc}`,
@@ -824,6 +1267,29 @@ export default function MoneyReceipt() {
         }, d.tds_amt, d.deduction_amt));
       setRows(mapped);
       setSelectedIds({ type: "include", ids: new Set(mapped.map((r) => r.id)) });
+      const cleared = String(hdr.mr_reason) === "3" ? (data.cleared_bills || hdr.cleared_bills || []) : [];
+      let preset = cleared.map((b) => ({
+        id: `${String(b.invoice_no ?? "").trim()}_${String(b.invoice_date || "").slice(0, 10)}_${String(b.loc_code || "").trim()}`,
+        invoice_no: b.invoice_no,
+        invoice_date: String(b.invoice_date || "").slice(0, 10),
+        loc_code: b.loc_code,
+        taxable_amt: b.taxable_amt,
+        igst_amt: b.igst_amt,
+        cgst_amt: b.cgst_amt,
+        sgst_amt: b.sgst_amt,
+        bill_amt: b.bill_amt,
+        balance_amt: b.balance_amt,
+        tds_amt: b.tds_amt,
+        deduction_amt: b.deduction_amt,
+      }));
+      const lineTds = preset.reduce((s, b) => s + num(b.tds_amt), 0);
+      const lineDed = preset.reduce((s, b) => s + num(b.deduction_amt), 0);
+      if (preset.length && lineTds <= 0.009 && lineDed <= 0.009 && (num(hdr.tds_amt) > 0.009 || num(hdr.deduction_amt) > 0.009)) {
+        preset = preset.map((b, i) => (i === 0
+          ? { ...b, tds_amt: hdr.tds_amt, deduction_amt: hdr.deduction_amt }
+          : b));
+      }
+      setPresetBills(preset);
       setEditing({
         mr_no: hdr.mr_no,
         mr_date: moment(hdr.mr_date).isValid() ? moment(hdr.mr_date).format("YYYY-MM-DD") : hdr.mr_date,
@@ -852,11 +1318,15 @@ export default function MoneyReceipt() {
       showError("Please select receipt date");
       return;
     }
-    if (!["1", "2", "3", "4"].includes(String(form.mr_reason))) {
+    if (!["1", "2", "3"].includes(String(form.mr_reason))) {
       showError("Please select MR Reason");
       return;
     }
-    if (form.pay_mode !== "CASH" && !form.chq_utr_no) {
+    if (form.mr_reason === "3" && !["NEW", "NEW_ADJUST", "ADJUST_OLD"].includes(form.mr_action)) {
+      showError("Select ADD NEW MR, ADD NEW MR AND ADJUST, or ADJUST OLD MR");
+      return;
+    }
+    if (!tbbAdjustOld && form.pay_mode !== "CASH" && !form.chq_utr_no) {
       showError("Enter cheque / UTR number");
       return;
     }
@@ -890,19 +1360,77 @@ export default function MoneyReceipt() {
       showError(`TDS + Other Ded cannot exceed freight + GST for docket ${over.docket_no}`);
       return;
     }
-    if (!needsDetails && num(form.received_amt) <= 0) {
-      showError("Enter received amount");
+    if ((tbbAdjustNew || tbbAdjustOld) && !selectedBillRows.length) {
+      showError("Select at least one bill to clear");
       return;
+    }
+    if (tbbEntry && num(form.received_amt) <= 0) {
+      showError("Enter net received amount");
+      return;
+    }
+    if (tbbEntry) {
+      const cap = collectionCapError(selectedBillRows, entryHeader);
+      if (cap) {
+        showError(cap);
+        return;
+      }
+    }
+    let adjustLines = [];
+    if (tbbAdjustOld) {
+      try {
+        adjustLines = buildAdjustLines(selectedReceiptRows, selectedBillRows);
+      } catch (err) {
+        showError(err.message || "Select receipts and bills to adjust");
+        return;
+      }
+    }
+    if (!needsDetails && !tbbCollection && num(form.received_amt) <= 0) {
+      showError("Enter net received amount");
+      return;
+    }
+    const headerBill = tbbEntry
+      ? entryHeader.bill
+      : num(form.bill_amt);
+    const headerRate = tbbEntry
+      ? entryHeader.rate
+      : num(form.tds_rate);
+    if (!tbbNew && !needsDetails && !tbbCollection && num(form.bill_amt) > 0) {
+      const parts = num(form.received_amt) + num(form.tds_amt) + num(form.deduction_amt);
+      if (Math.abs(parts - num(form.bill_amt)) > 0.01) {
+        showError("Net received + TDS + Other Ded must equal Bill / Docket amount");
+        return;
+      }
     }
     const currentUser = JSON.parse(localStorage.getItem("current_user") || "null");
     try {
       showLoading();
+      if (tbbAdjustOld) {
+        await saveBillAdjustment({
+          header: {
+            adj_date: form.mr_date,
+            loc_code: locCode,
+            bp_code: bpCode,
+            bp_name: bpName,
+            remarks: form.remarks || `Receipt ${adjustLines[0]?.mr_no || ""}`,
+            division_code: currentUser?.division_code ?? null,
+          },
+          details: adjustLines,
+        });
+        showSuccess(`Adjusted ${fmt(adjustLines.reduce((s, l) => s + num(l.adj_amt), 0))} against the selected bills.`);
+        setBillSel({ type: "include", ids: new Set() });
+        setMrSel({ type: "include", ids: new Set() });
+        setPresetBills([]);
+        setForm((prev) => ({ ...prev, old_mr: "" }));
+        setListTick((n) => n + 1);
+        return;
+      }
       const result = await saveMoneyReceipt({
         header: {
           mr_no: editing?.mr_no || (form.mr_no && form.mr_no !== "AUTO" ? form.mr_no : null),
           mr_date: form.mr_date,
           loc_code: locCode,
           bp_code: bpCode,
+          bp_id: customer?.record_id ?? customer?.bp_id ?? "",
           bp_name: bpName,
           pay_mode: form.pay_mode,
           chq_utr_no: form.chq_utr_no,
@@ -912,6 +1440,10 @@ export default function MoneyReceipt() {
           mr_reason: Number(form.mr_reason),
           remarks: form.remarks,
           received_amt: needsDetails ? totals.net : form.received_amt,
+          tds_amt: needsDetails ? totals.tds : form.tds_amt,
+          deduction_amt: needsDetails ? totals.ded : form.deduction_amt,
+          bill_amt: needsDetails ? totals.bill : headerBill,
+          tds_rate: needsDetails ? totals.rate : headerRate,
           division_code: currentUser?.division_code ?? null,
         },
         details: needsDetails ? lines.map((r) => ({
@@ -926,12 +1458,27 @@ export default function MoneyReceipt() {
           tds_amt: r.tds_amt,
           deduction_amt: r.deduction_amt,
         })) : [],
+        bills: tbbEntry ? selectedBillRows.map((b) => ({
+          invoice_no: b.invoice_no,
+          invoice_date: b.invoice_date,
+          invoice_loc: b.loc_code,
+          balance_amt: b.balance_amt,
+          tds_amt: b.tds_amt,
+          deduction_amt: b.deduction_amt,
+        })) : [],
       });
       const hdr = result?.header || result;
       const billNo = result?.invoice?.invoice_no;
+      const remainNote = tbbEntry && entryRemain.bill > 0.009
+        ? ` Remaining on receipt ${fmt(entryRemain.bill)}.`
+        : "";
       showSuccess(billNo
         ? `Money receipt ${hdr.mr_no} saved. Bill ${billNo} created at GGRN and adjusted.`
-        : `Money receipt ${hdr.mr_no} saved`);
+        : tbbEntry && selectedBillRows.length
+          ? `Money receipt ${hdr.mr_no} saved. Selected bills adjusted.${remainNote}`
+          : tbbNew
+            ? `Money receipt ${hdr.mr_no} saved. Full amount ${fmt(entryHeader.bill)} remains on the receipt.`
+            : `Money receipt ${hdr.mr_no} saved`);
       setForm((prev) => ({ ...prev, mr_no: String(hdr.mr_no || prev.mr_no).trim() }));
       setEditing({
         mr_no: hdr.mr_no,
@@ -987,7 +1534,15 @@ export default function MoneyReceipt() {
           receiver_bank: form.receiver_bank,
           remarks: form.remarks,
           mr_reason_label: mrReasonLabel(form.mr_reason),
-          received_amt: paidOrToPay ? totals.net : form.received_amt,
+          received_amt: paidOrToPay ? totals.net : tbbEntry ? form.received_amt : tbbAdjustOld ? selectedReceiptNet : form.received_amt,
+          tds_amt: paidOrToPay ? totals.tds : tbbEntry ? form.tds_amt : tbbAdjustOld ? selectedReceiptTds : form.tds_amt,
+          deduction_amt: paidOrToPay ? totals.ded : tbbEntry ? form.deduction_amt : tbbAdjustOld ? selectedReceiptDed : form.deduction_amt,
+          bill_amt: paidOrToPay ? totals.bill : tbbEntry ? entryHeader.bill : tbbAdjustOld ? selectedReceiptBill : form.bill_amt,
+          tds_rate: paidOrToPay ? totals.rate : tbbEntry ? entryHeader.rate : form.tds_rate,
+          remaining_bill: tbbEntry ? entryRemain.bill : null,
+          remaining_net: tbbEntry ? entryRemain.net : null,
+          remaining_tds: tbbEntry ? entryRemain.tds : null,
+          remaining_ded: tbbEntry ? entryRemain.ded : null,
         },
         details: lines,
         company,
@@ -1019,34 +1574,50 @@ export default function MoneyReceipt() {
             {editNoMode && <Chip size="small" label="Enter receipt no, then click Edit again" sx={{ ml: 1, height: 18, fontSize: 10, fontWeight: 700 }} />}
             {editing && <Chip size="small" label={`Editing MR ${editing.mr_no}`} sx={{ ml: 1, height: 18, fontSize: 10, bgcolor: "#f3e8ff", fontWeight: 700 }} />}
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(12, minmax(0, 1fr))", gap: "6px 8px", padding: "6px 8px", background: "#f8fafc" }}>
-            <div style={{ gridColumn: "span 2" }}><FormField label="MR No" name="mr_no" form={form} setForm={handleSetForm} disabled={!editNoMode} /></div>
-            <div style={{ gridColumn: "span 2" }}><FormField label="MR Date" name="mr_date" type="date" form={form} setForm={handleSetForm} required /></div>
-            <div style={{ gridColumn: "span 2" }}><FormField label="Branch" name="loc_code" form={form} setForm={handleSetForm} disabled /></div>
-            <div style={{ gridColumn: "span 2" }}><FormField label="MR Reason" name="mr_reason" form={form} setForm={handleSetForm} options={MR_REASONS} required /></div>
-            <div style={{ gridColumn: "span 2" }}><FormField label="Pay Mode" name="pay_mode" form={form} setForm={handleSetForm} options={PAY_MODES} required /></div>
-            <div style={{ gridColumn: "span 2" }}><FormField label="Cheque / UTR No" name="chq_utr_no" form={form} setForm={handleSetForm} disabled={cash} /></div>
-            <div style={{ gridColumn: "span 2" }}>
+          <div className="mr-compact" style={{ display: "grid", gridTemplateColumns: "repeat(24, minmax(0, 1fr))", gap: "8px 8px", padding: "6px 8px 6px", background: "#f8fafc" }}>
+            <div className="mr-compact" style={{ gridColumn: "span 3" }}><FormField label="MR No" name="mr_no" form={form} setForm={handleSetForm} disabled={!editNoMode} /></div>
+            <div className="mr-compact" style={{ gridColumn: "span 2" }}><FormField label="MR Date" name="mr_date" type="date" form={form} setForm={handleSetForm} required /></div>
+            <div style={{ gridColumn: "span 4" }}><FormField label="Branch" name="loc_code" form={form} setForm={handleSetForm} disabled /></div>
+            <div className="mr-compact" style={{ gridColumn: "span 3" }}><FormField label="MR Reason" name="mr_reason" form={form} setForm={handleSetForm} options={MR_REASONS} required /></div>
+            <div className="mr-compact" style={{ gridColumn: "span 3" }}>
+              <FormField
+                label="MR Type"
+                name="mr_action"
+                form={{ ...form, mr_action: form.mr_reason === "1" || form.mr_reason === "2" ? form.mr_reason : form.mr_action }}
+                setForm={handleSetForm}
+                options={form.mr_reason === "3"
+                  ? TBB_ACTIONS
+                  : (form.mr_reason === "1" || form.mr_reason === "2")
+                    ? [{ value: form.mr_reason, label: mrReasonLabel(form.mr_reason) }]
+                    : []}
+                disabled={form.mr_reason !== "3"}
+                required={form.mr_reason === "3"}
+              />
+            </div>
+            <div className="mr-compact" style={{ gridColumn: "span 2" }}><FormField label="Pay Mode" name="pay_mode" form={form} setForm={handleSetForm} options={PAY_MODES} required disabled={tbbAdjustOld} /></div>
+            <div style={{ gridColumn: "span 4" }}><FormField label="Cheque / UTR No" name="chq_utr_no" form={form} setForm={handleSetForm} disabled={cash || tbbAdjustOld} /></div>
+            <div className="mr-compact" style={{ gridColumn: "span 3" }}><FormField label="Cheque / UTR Date" name="chq_utr_date" type="date" form={form} setForm={handleSetForm} disabled={cash || tbbAdjustOld} /></div>
+            <div style={{ gridColumn: "span 4" }}>
               <Autocomplete
                 size="small"
                 options={banks.map((b) => b.bank_name).filter(Boolean)}
                 value={form.issuing_bank || null}
-                disabled={cash}
+                disabled={cash || tbbAdjustOld}
                 onChange={(_, v) => handleSetForm({ ...form, issuing_bank: v || "" })}
                 renderInput={(p) => <TextField {...p} label="Issuing Bank" size="small" sx={fieldSx} />}
               />
             </div>
-            <div style={{ gridColumn: "span 2" }}>
+            <div style={{ gridColumn: "span 4" }}>
               <Autocomplete
                 size="small"
                 options={banks.map((b) => b.bank_name).filter(Boolean)}
                 value={form.receiver_bank || null}
-                disabled={cash}
+                disabled={cash || tbbAdjustOld}
                 onChange={(_, v) => handleSetForm({ ...form, receiver_bank: v || "" })}
                 renderInput={(p) => <TextField {...p} label="Receiver's Bank" size="small" sx={fieldSx} />}
               />
             </div>
-            <div style={{ gridColumn: "span 8" }}>
+            <div style={{ gridColumn: "span 16" }}>
               <Autocomplete
                 size="small"
                 options={customerOptions}
@@ -1056,7 +1627,7 @@ export default function MoneyReceipt() {
                 selectOnFocus
                 handleHomeEndKeys
                 clearOnBlur
-                noOptionsText="No customer found"
+                noOptionsText={pendingReason ? "No customer with a pending amount" : "No customer found"}
                 slots={{ paper: CustomerPaper }}
                 getOptionLabel={customerOptionLabel}
                 getOptionKey={customerOptionKey}
@@ -1098,16 +1669,20 @@ export default function MoneyReceipt() {
                       <span style={{ display: "grid", gridTemplateColumns: CUST_COLS, gap: 12, width: "100%", alignItems: "center" }}>
                         <span style={custCell({ fontSize: 12, fontWeight: 800, color: "#0f172a" })}>{option.id}</span>
                         <span style={custCell({ fontSize: 12, fontWeight: 800, color: "#0369a1" })}>{option.code}</span>
-                        <span style={custCell({ fontSize: 13, fontWeight: 700, color: "#0f172a" })}>{option.name || option.code}</span>
-                        <span style={custCell({ fontSize: 12, fontWeight: 800, color: "#0369a1" })}>{option.loc}</span>
-                        <span style={custCell({ fontSize: 12, fontWeight: 600, color: "#334155" })}>{option.town}</span>
+                        <span style={custCell({ fontSize: 11, fontWeight: 700, color: "#0f172a" })}>
+                          {option.name || option.code}
+                          {pendingSuffix(option) ? <span style={{ fontWeight: 800, color: "#b45309" }}>{pendingSuffix(option)}</span> : null}
+                        </span>
+                        <span style={custCell({ fontSize: 10, fontWeight: 800, color: "#0369a1" })}>{option.loc}</span>
+                        <span style={custCell({ fontSize: 10, fontWeight: 600, color: "#334155" })}>{option.town}</span>
                       </span>
                     </li>
                   );
                 }}
                 onChange={(_, v) => {
-                  handleSetForm({ ...form, customer: v?.value || "" });
+                  handleSetForm({ ...form, customer: v?.value || "", old_mr: "" });
                   setEditing(null);
+                  setPresetBills([]);
                   if (form.mr_reason !== "1" && form.mr_reason !== "2") {
                     setRows([]);
                     setSelectedIds({ type: "include", ids: new Set() });
@@ -1122,18 +1697,102 @@ export default function MoneyReceipt() {
                 renderInput={(p) => <TextField {...p} label="Customer" size="small" sx={fieldSx} placeholder="Search code or name" />}
               />
             </div>
-            <div style={{ gridColumn: "span 8" }}>
-              <FormField label="Remarks" name="remarks" form={form} setForm={handleSetForm} />
-            </div>
-            <div style={{ gridColumn: "span 4" }}>
+            <div className="mr-compact" style={{ gridColumn: "span 24", display: "grid", gridTemplateColumns: "repeat(5, minmax(0, 1fr))", gap: "14px 8px", alignItems: "start" }}>
               {showDocketGrid ? (
-                <TextField label="Total Net Receipt" size="small" value={fmt(totals.net)} disabled sx={fieldSx} />
+                <>
+                  <TextField label="Net Received Amt" size="small" value={fmt(totals.net)} disabled sx={fieldSx} />
+                  <TextField label="TDS Amt" size="small" value={fmt(totals.tds)} disabled sx={fieldSx} />
+                  <TextField label="Other Ded" size="small" value={fmt(totals.ded)} disabled sx={fieldSx} />
+                  <TextField label="Bill / Docket Amt" size="small" value={fmt(totals.bill)} disabled sx={fieldSx} />
+                  <TextField label="TDS Rate %" size="small" value={fmt(totals.rate)} disabled sx={fieldSx} />
+                </>
+              ) : tbbAdjustOld ? (
+                <>
+                  <TextField label="Net Received Amt" size="small" value={fmt(selectedReceiptNet)} disabled sx={fieldSx} />
+                  <TextField label="TDS Amt" size="small" value={fmt(selectedReceiptTds)} disabled sx={fieldSx} />
+                  <TextField label="Other Ded" size="small" value={fmt(selectedReceiptDed)} disabled sx={fieldSx} />
+                  <TextField label="Bill / Docket Amt" size="small" value={fmt(selectedReceiptBill)} disabled sx={fieldSx} />
+                  <TextField label="Balance to adjust" size="small" value={fmt(selectedReceiptClear)} disabled sx={fieldSx} />
+                </>
+              ) : tbbEntry ? (
+                <>
+                  <FormField label="Net Received Amt" name="received_amt" form={form} setForm={handleSetForm} />
+                  <FormField label="TDS Amt" name="tds_amt" form={form} setForm={handleSetForm} />
+                  <FormField label="Other Ded" name="deduction_amt" form={form} setForm={handleSetForm} />
+                  <TextField label="Bill / Docket Amt" size="small" value={fmt(entryHeader.bill)} disabled sx={fieldSx} />
+                  <TextField label="TDS Rate %" size="small" value={fmt(entryHeader.rate)} disabled sx={fieldSx} />
+                  <TextField label="Remaining Net" size="small" value={fmt(entryRemain.net)} disabled sx={fieldSx} />
+                  <TextField label="Remaining TDS" size="small" value={fmt(entryRemain.tds)} disabled sx={fieldSx} />
+                  <TextField label="Remaining Other Ded" size="small" value={fmt(entryRemain.ded)} disabled sx={fieldSx} />
+                  <TextField label="Remaining Bill Amt" size="small" value={fmt(entryRemain.bill)} disabled sx={fieldSx} />
+                </>
               ) : (
-                <FormField label="Received Amount" name="received_amt" form={form} setForm={handleSetForm} />
+                <>
+                  <FormField label="Net Received Amt" name="received_amt" form={form} setForm={handleSetForm} />
+                  <FormField label="TDS Amt" name="tds_amt" form={form} setForm={handleSetForm} />
+                  <FormField label="Other Ded" name="deduction_amt" form={form} setForm={handleSetForm} />
+                  <FormField label="Bill / Docket Amt" name="bill_amt" form={form} setForm={handleSetForm} />
+                  <FormField label="TDS Rate %" name="tds_rate" form={form} setForm={handleSetForm} />
+                </>
               )}
             </div>
           </div>
         </div>
+
+        {tbbBills && (
+        <div style={{ marginTop: 12, padding: "8px 14px", background: "#e3f2fd", border: "1.5px solid #90caf9", borderRadius: 8, fontSize: 13, fontWeight: 700, color: "#0d6efd" }}>
+          {!selectedCustomer
+            ? "Select a customer to see the open bills."
+            : tbbAdjustOld
+              ? `Tick one receipt and the bills it should clear, or several receipts against one bill. Selected receipt balance ${fmt(selectedReceiptClear)}. Selected bills ${fmt(selectedBillAmt)}.`
+              : openBills.length
+                ? `Enter net received, TDS and other deduction in the header. Bill amount is ${fmt(entryHeader.bill)}. Tick bills and enter their TDS and other deduction. Selected bill amount ${fmt(selectedBillAmt)} and net received ${fmt(tbbNet)} cannot exceed the header. Remaining on receipt ${fmt(entryRemain.bill)}.`
+                : "This customer has no open bills at this branch. The full header amount remains on the receipt."}
+        </div>
+        )}
+
+        {tbbAdjustOld && selectedCustomer && (
+        <div className="mr-docket-grid" style={{ marginTop: 10 }}>
+          <div style={{ padding: "8px 14px", fontWeight: 700, color: "#0d6efd", background: "#dfeeff", border: "1px solid #dfeaf8", borderRadius: "8px 8px 0 0" }}>
+            Open receipts — balance {fmt(selectedReceiptClear)} across {selectedReceiptRows.length} receipt(s)
+          </div>
+          <DataTable
+            columns={openReceiptColumns}
+            rows={openReceipts}
+            getKey={(r) => r.id}
+            dense
+            rowHeight={28}
+            headerHeight={36}
+            autoHeight={false}
+            scroll={{ afterRows: 5, horizontal: true, unpaged: true }}
+            checkboxSelection
+            selectedRowColor="#dcfce7"
+            rowSelectionModel={mrSel}
+            onRowSelectionModelChange={onMrSelect}
+          />
+        </div>
+        )}
+
+        {tbbBills && selectedCustomer && (
+        <div className="mr-docket-grid" style={{ marginTop: 10 }}>
+          <DataTable
+            columns={openBillColumns}
+            rows={openBills}
+            getKey={(r) => r.id}
+            dense
+            rowHeight={28}
+            headerHeight={36}
+            autoHeight={false}
+            scroll={{ afterRows: 10, horizontal: true, unpaged: true }}
+            checkboxSelection
+            selectedRowColor="#dcfce7"
+            rowSelectionModel={billSel}
+            onRowSelectionModelChange={onBillSelect}
+            singleClick
+            onCellChange={onBillCellChange}
+          />
+        </div>
+        )}
 
         {showDocketGrid && (
         <div style={{ marginTop: 12, padding: "8px 14px", background: "#e3f2fd", border: "1.5px solid #90caf9", borderRadius: 8, fontSize: 13, fontWeight: 700, color: "#0d6efd" }}>

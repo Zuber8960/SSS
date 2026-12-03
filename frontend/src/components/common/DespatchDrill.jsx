@@ -120,7 +120,7 @@ ${body.map((line) => `<Row>${line.map((value) => excelCell(value)).join("")}</Ro
   URL.revokeObjectURL(url);
 };
 
-const PERIOD_LABEL = { today: "Today", week: "Last 7 days", month: "This month", fy: "This FY" };
+const PERIOD_LABEL = { today: "Today", week: "Last 7 days", last: "Last month", month: "This month", fy: "This FY" };
 
 const emptySide = () => ({
   same: 0, next: 0, after: 0, d1: 0, d2: 0, over: 0, despatched: 0, undespatched: 0, total: 0,
@@ -132,7 +132,7 @@ const EMPTY = {
   asOf: "",
   fyStart: "",
   fyLabel: "This FY",
-  periods: ["today", "week", "month", "fy"].map((key) => ({
+  periods: ["today", "week", "last", "month", "fy"].map((key) => ({
     key, label: PERIOD_LABEL[key], total: 0, ftl: emptyLane(), ptl: emptyLane(),
   })),
 };

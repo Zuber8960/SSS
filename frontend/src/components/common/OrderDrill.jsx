@@ -82,6 +82,7 @@ const EMPTY_ORDERS = {
   periods: [
     { key: "today", label: "Today", total: 0, ftl: emptyLane(), ptl: emptyLane() },
     { key: "week", label: "Last 7 days", total: 0, ftl: emptyLane(), ptl: emptyLane() },
+    { key: "last", label: "Last month", total: 0, ftl: emptyLane(), ptl: emptyLane() },
     { key: "month", label: "This month", total: 0, ftl: emptyLane(), ptl: emptyLane() },
     { key: "fy", label: "This FY", total: 0, ftl: emptyLane(), ptl: emptyLane() },
   ],
@@ -253,7 +254,7 @@ function LaneSheet({ period, highlight, onSlice }) {
   );
 }
 
-const PERIOD_LABEL = { today: "Today", week: "Last 7 days", month: "This month", fy: "This FY" };
+const PERIOD_LABEL = { today: "Today", week: "Last 7 days", last: "Last month", month: "This month", fy: "This FY" };
 
 function matchesOrderRow(row, query) {
   if (!query) return true;

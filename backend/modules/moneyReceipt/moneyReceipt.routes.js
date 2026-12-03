@@ -11,6 +11,20 @@ router.get('/banks', async (req, res) => {
   }
 });
 
+router.get('/pending-customers', async (req, res) => {
+  try {
+    const data = await ctrl.getPendingCustomers({
+      loc_code: req.query.loc_code || req.loc_code,
+      mr_reason: req.query.mr_reason,
+      mr_date: req.query.mr_date,
+      company_code: req.tenant_id || null,
+    });
+    res.json({ success: true, data });
+  } catch (e) {
+    res.status(500).json({ success: false, message: e.message });
+  }
+});
+
 router.get('/outstanding', async (req, res) => {
   try {
     const data = await ctrl.getOutstandingDockets({

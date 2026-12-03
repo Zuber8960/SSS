@@ -8,7 +8,7 @@ import useLoading from "../../components/common/UseLoading";
 import LoadingOverlay from "../../components/common/LoadingOverlay";
 import { SaveIcon, PrintIcon, AddIcon, DeleteIcon, EditIcon, CancelIcon, RefreshIcon, ExportIcon } from "../../components/common/icons";
 import { fetchAllBusinessPartners } from "../../utils/businessPartner";
-import { fetchDocketsForBilling, fetchCharges, fetchChargesBulk, fetchChargeMaster, fetchDocketByDocketNo } from "../../utils/docket";
+import { fetchDocketsForBilling, fetchCharges, fetchChargesBulk, fetchDocketRatesBulk, fetchChargeMaster, fetchDocketByDocketNo } from "../../utils/docket";
 import { fetchDeliveryNotes, fetchDeliveryNoteByDocketNo } from "../../utils/deliveryNote";
 import { fetchAllLocations } from "../../utils/locationMaster";
 import { saveInvoice, updateInvoice, deleteInvoice, cancelInvoice, fetchBilledDocketNos, fetchInvoiceByKeys, fetchInvoiceByNumber } from "../../utils/customerBill";
@@ -1048,6 +1048,8 @@ const BILL_CHARGE_KEYS = [
 ];
 
 const CHARGE_COMPARE_FIELDS = [
+  { key: "rate", label: "Rate", kind: "rate" },
+  { key: "rate_uom", label: "Rate UOM", kind: "text" },
   { key: "freight", label: "Freight" },
   { key: "loading", label: "Handling" },
   { key: "unloading", label: "Fuel Charge" },
@@ -1682,21 +1684,38 @@ export default function CustomerBill() {
     let cancelled = false;
 
     (async () => {
-      const chargeRows = await fetchChargesBulk(nos).catch(() => []);
+      const [chargeRows, rateRows] = await Promise.all([
+        fetchChargesBulk(nos).catch(() => []),
+        fetchDocketRatesBulk(nos).catch(() => []),
+      ]);
       if (cancelled || token !== docketLoadToken.current) return;
       const chargesByDocket = {};
+      const ratesByNo = {};
       nos.forEach((no) => { chargesByDocket[no] = []; });
       (Array.isArray(chargeRows) ? chargeRows : []).forEach((c) => {
         const no = String(c.docket_no || "").trim();
         if (!chargesByDocket[no]) return;
         chargesByDocket[no].push(c);
       });
+      (Array.isArray(rateRows) ? rateRows : []).forEach((r) => {
+        const no = String(r.docket_no || "").trim();
+        if (no) ratesByNo[no] = r;
+      });
       setBillingRows((prev) => prev.map((row) => {
         const no = String(row.docket_no || "").trim();
         if (!overlay[no]) return row;
         const live = buildBillingRow({ docket_no: no }, chargesByDocket[no] || []);
         const liveCharges = chargePick(live);
-        const stale = chargesDiffer(liveCharges, row);
+        const rate = ratesByNo[no];
+        if (rate) {
+          liveCharges.rate = rate.docket_rate == null || rate.docket_rate === "" ? "" : rateText(rate.docket_rate);
+          liveCharges.rate_uom = String(rate.docket_rate_uom || "").trim();
+        }
+        const rateDiffers = Boolean(rate) && (
+          rateText(liveCharges.rate) !== rateText(row.rate)
+          || String(liveCharges.rate_uom || "") !== String(row.rate_uom || "")
+        );
+        const stale = chargesDiffer(liveCharges, row) || rateDiffers;
         return {
           ...row,
           _docketCharges: liveCharges,
@@ -2224,9 +2243,12 @@ export default function CustomerBill() {
       const no = String(r.docket_no || "").trim();
       const snap = snaps[no];
       if (!snap) return r;
+      const applied = { ...snap };
+      if (applied.rate == null || applied.rate === "") delete applied.rate;
+      if (!applied.rate_uom) delete applied.rate_uom;
       const next = recalculateRow({
         ...r,
-        ...snap,
+        ...applied,
         _chargesStale: false,
         charge_sync: "",
         _edited: {
@@ -2237,7 +2259,7 @@ export default function CustomerBill() {
       if (editOverlayRef.current?.[no]) {
         editOverlayRef.current[no] = {
           ...editOverlayRef.current[no],
-          ...snap,
+          ...applied,
           taxable: next.taxable,
           cgst: next.cgst,
           sgst: next.sgst,
@@ -3443,15 +3465,18 @@ ${remarkXml}
               </thead>
               <tbody>
                 {CHARGE_COMPARE_FIELDS.map((field) => {
-                  const billAmt = moneyCents(chargeCompareRow?.[field.key]);
-                  const docketAmt = moneyCents(chargeCompareDocket?.[field.key]);
-                  const differs = billAmt !== docketAmt;
-                  const fmt = (cents) => (cents / 100).toFixed(2);
+                  const billRaw = chargeCompareRow?.[field.key];
+                  const docketRaw = field.kind
+                    ? chargeCompareRow?._docketCharges?.[field.key]
+                    : chargeCompareDocket?.[field.key];
+                  const billText = field.kind === "rate" ? rateText(billRaw) : field.kind === "text" ? String(billRaw || "") : (moneyCents(billRaw) / 100).toFixed(2);
+                  const docketText = field.kind === "rate" ? rateText(docketRaw) : field.kind === "text" ? String(docketRaw || "") : (moneyCents(docketRaw) / 100).toFixed(2);
+                  const differs = billText !== docketText;
                   return (
                     <tr key={field.key} style={{ background: differs ? "#fef9c3" : "#fff" }}>
                       <td style={{ padding: "7px 10px", borderBottom: "1px solid #f1f5f9", fontWeight: differs ? 700 : 500 }}>{field.label}</td>
-                      <td style={{ padding: "7px 10px", borderBottom: "1px solid #f1f5f9", textAlign: "right" }}>{fmt(billAmt)}</td>
-                      <td style={{ padding: "7px 10px", borderBottom: "1px solid #f1f5f9", textAlign: "right", fontWeight: differs ? 700 : 500 }}>{fmt(docketAmt)}</td>
+                      <td style={{ padding: "7px 10px", borderBottom: "1px solid #f1f5f9", textAlign: "right" }}>{billText}</td>
+                      <td style={{ padding: "7px 10px", borderBottom: "1px solid #f1f5f9", textAlign: "right", fontWeight: differs ? 700 : 500 }}>{docketText}</td>
                     </tr>
                   );
                 })}
@@ -3460,6 +3485,18 @@ ${remarkXml}
           </DialogContent>
           <DialogActions>
             <Button onClick={() => setChargeCompareNo("")} sx={{ textTransform: "none" }}>Close</Button>
+            <Button
+              variant="contained"
+              onClick={() => {
+                const count = applyDocketCharges([chargeCompareRow]);
+                if (!count) return;
+                setChargeCompareNo("");
+                showSuccess("Bill line updated from the docket, including the rate. Save the bill to store it.");
+              }}
+              sx={{ textTransform: "none", fontWeight: 700, background: "#b45309", "&:hover": { background: "#92400e" } }}
+            >
+              Update bill line
+            </Button>
           </DialogActions>
         </Dialog>
         <LoadingOverlay isLoading={isLoading} message="Loading Customer Bill..." />

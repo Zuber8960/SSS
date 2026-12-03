@@ -8,7 +8,7 @@ export default defineConfig(({ mode }) => {
     plugins: [react()],
     server: {
       port: parseInt(env.VITE_APP_PORT),
-      allowedHosts: ['saralsamadhan.in']
+      allowedHosts: ['saralsamadhan.in', 'erp.saralsamadhan.in']
     }
   }
 })

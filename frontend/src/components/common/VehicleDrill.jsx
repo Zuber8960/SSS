@@ -29,10 +29,10 @@ const statusText = (stage, bucket) => {
   return `${where} · ${when}`;
 };
 
-const PERIOD_LABEL = { today: "Today", week: "Last 7 days", month: "This month", fy: "This FY" };
+const PERIOD_LABEL = { today: "Today", week: "Last 7 days", last: "Last month", month: "This month", fy: "This FY" };
 
 const sliceLabel = (slice) => {
-  if (slice === "all") return "Arrived and in transit";
+  if (slice === "all") return "Arrivals";
   if (slice === "arrived") return "Arrived";
   if (slice === "transit") return "In transit";
   const [stage, bucket] = String(slice || "").split("_");
@@ -175,10 +175,10 @@ export default function VehicleDrill({ open, onClose, start = null }) {
       <div className="ordHead">
         <div>
           <div className="ordHead__kicker">Vehicles</div>
-          <h2>{focus ? focus.title : "Arrived and in transit"}</h2>
+          <h2>{focus ? focus.title : "Arrivals"}</h2>
           <p>
             {board?.fyLabel || "This FY"} from {showDate(board?.fyStart) || "1 Apr"} to {showDate(board?.asOf) || "today"}.
-            Each figure is a manifest with a vehicle. Today, Last 7 days, This month, and This FY for arrived follow the arrival date, and for in transit they follow the manifest date.
+            Each figure is a manifest with a vehicle. Today, Last 7 days, Last month, This month, and This FY for arrived follow the arrival date, and for in transit they follow the manifest date.
             On time means arrival is on or before the manifest date plus the route transit days. In transit uses today in place of the arrival.
           </p>
         </div>

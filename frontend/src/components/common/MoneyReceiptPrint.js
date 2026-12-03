@@ -217,6 +217,15 @@ export function printMoneyReceipt({ receipt, details, company, locationsMap, cus
 
   ${payBits ? `<div class="pay">${payBits}${receipt.remarks ? `<br/>Remarks: ${esc(receipt.remarks)}` : ""}</div>` : ""}
 
+  ${receipt.remaining_bill != null ? `
+  <div class="pay">
+    Remaining on receipt:
+    Net <strong>${fmtAmt(receipt.remaining_net)}</strong>
+    &nbsp;|&nbsp; TDS <strong>${fmtAmt(receipt.remaining_tds)}</strong>
+    &nbsp;|&nbsp; Other Ded <strong>${fmtAmt(receipt.remaining_ded)}</strong>
+    &nbsp;|&nbsp; Bill <strong>${fmtAmt(receipt.remaining_bill)}</strong>
+  </div>` : ""}
+
   ${hasDetails ? `
   <table>
     <thead>

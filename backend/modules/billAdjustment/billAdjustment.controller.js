@@ -80,6 +80,10 @@ async function getOpenReceipts({ loc_code, bp_code, bp_name, bp_id }) {
         h.mr_reason,
         h.bp_name,
         COALESCE(h.received_amt, 0) AS received_amt,
+        COALESCE(h.tds_amt, 0) AS tds_amt,
+        COALESCE(h.deduction_amt, 0) AS deduction_amt,
+        COALESCE(h.bill_amt, 0) AS bill_amt,
+        COALESCE(a.adj_amt, 0) AS adjusted_amt,
         COALESCE(h.received_amt, 0) - COALESCE(a.adj_amt, 0) AS balance_amt
       FROM sss.sst_mr_hdr h
       LEFT JOIN (
@@ -95,7 +99,10 @@ async function getOpenReceipts({ loc_code, bp_code, bp_name, bp_id }) {
        AND a.mr_date = CAST(h.mr_date AS DATE)
        AND a.mr_loc = UPPER(TRIM(h.loc_code::text))
       WHERE COALESCE(h.mr_reason, 0) IN (3, 4)
-        AND COALESCE(h.received_amt, 0) - COALESCE(a.adj_amt, 0) > 0.009
+        AND (
+          COALESCE(h.received_amt, 0) - COALESCE(a.adj_amt, 0) > 0.009
+          OR COALESCE(h.bill_amt, 0) - COALESCE(a.adj_amt, 0) > 0.009
+        )
         AND (${parts.join(' OR ')})
       ORDER BY h.mr_date ASC, h.mr_no ASC`,
     params
@@ -110,7 +117,11 @@ async function getOpenReceipts({ loc_code, bp_code, bp_name, bp_id }) {
     mr_reason: r.mr_reason,
     bp_name: r.bp_name,
     received_amt: n(r.received_amt).toFixed(2),
-    balance_amt: n(r.balance_amt).toFixed(2),
+    tds_amt: n(r.tds_amt).toFixed(2),
+    deduction_amt: n(r.deduction_amt).toFixed(2),
+    bill_amt: n(r.bill_amt).toFixed(2),
+    adjusted_amt: n(r.adjusted_amt).toFixed(2),
+    balance_amt: Math.max(0, n(r.balance_amt)).toFixed(2),
   }));
 }
 
@@ -127,6 +138,10 @@ async function getOpenBills({ loc_code, bp_code, bp_name, bp_id }) {
         h.invoice_type,
         h.bp_name,
         COALESCE(h.total_inv_amt, 0) AS bill_amt,
+        COALESCE(tax.taxable_amt, 0) AS taxable_amt,
+        COALESCE(tax.igst_amt, 0) AS igst_amt,
+        COALESCE(tax.cgst_amt, 0) AS cgst_amt,
+        COALESCE(tax.sgst_amt, 0) AS sgst_amt,
         COALESCE(h.total_inv_amt, 0) - COALESCE(a.adj_amt, 0) AS balance_amt
       FROM sss.sst_invoice_hdr h
       LEFT JOIN (
@@ -141,6 +156,21 @@ async function getOpenBills({ loc_code, bp_code, bp_name, bp_id }) {
         ON a.invoice_no = UPPER(TRIM(h.invoice_no::text))
        AND a.invoice_date = CAST(h.invoice_date AS DATE)
        AND a.invoice_loc = UPPER(TRIM(h.loc_code::text))
+      LEFT JOIN (
+        SELECT
+          UPPER(TRIM(invoice_no::text)) AS invoice_no,
+          CAST(invoice_date AS DATE) AS invoice_date,
+          UPPER(TRIM(COALESCE(invoice_loc, '')::text)) AS invoice_loc,
+          SUM(COALESCE(taxable_amt, 0)) AS taxable_amt,
+          SUM(COALESCE(igst, 0)) AS igst_amt,
+          SUM(COALESCE(cgst, 0)) AS cgst_amt,
+          SUM(COALESCE(sgst, 0)) AS sgst_amt
+        FROM sss.sst_invoice_dtl
+        GROUP BY 1, 2, 3
+      ) tax
+        ON tax.invoice_no = UPPER(TRIM(h.invoice_no::text))
+       AND tax.invoice_date = CAST(h.invoice_date AS DATE)
+       AND tax.invoice_loc = UPPER(TRIM(h.loc_code::text))
       WHERE COALESCE(UPPER(TRIM(h.cancel_flag::text)), '') NOT IN ('Y', 'C', '1', 'TRUE')
         AND COALESCE(h.total_inv_amt, 0) - COALESCE(a.adj_amt, 0) > 0.009
         AND (${parts.join(' OR ')})
@@ -155,6 +185,10 @@ async function getOpenBills({ loc_code, bp_code, bp_name, bp_id }) {
     loc_code: r.loc_code,
     invoice_type: r.invoice_type,
     bp_name: r.bp_name,
+    taxable_amt: n(r.taxable_amt).toFixed(2),
+    igst_amt: n(r.igst_amt).toFixed(2),
+    cgst_amt: n(r.cgst_amt).toFixed(2),
+    sgst_amt: n(r.sgst_amt).toFixed(2),
     bill_amt: n(r.bill_amt).toFixed(2),
     balance_amt: n(r.balance_amt).toFixed(2),
   }));

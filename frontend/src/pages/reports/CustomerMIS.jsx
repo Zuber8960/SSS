@@ -142,7 +142,7 @@ const columns = [
   { key: "ewb_date", label: "EWB EXP DATE", minWidth: 140 },
   { key: "delivery_tat_days", label: "DELIVERY TAT DAY", minWidth: 120 },
   { key: "delay_responsible", label: "DELAY FOR RESPONSIBLE", minWidth: 160 },
-  { key: "docket_remark", label: "REMARK", minWidth: 140 },
+  { key: "docket_remark", label: "REMARKS", minWidth: 180 },
   { key: "bill_no_end", label: "BILL NO", minWidth: 100 },
   { key: "bill_date", label: "DATE", minWidth: 100 },
   { key: "veh_no", label: "VEHICLE NO", minWidth: 110 },
