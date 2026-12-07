@@ -2326,6 +2326,115 @@ const getEwbBills = async (tenant_id, { slice = 'today', side = 'undelivered' } 
   return result.rows || [];
 };
 
+const customerPartySql = (column, code, name) => {
+  const trimmed = String(code || '').trim();
+  if (trimmed && trimmed !== '-') return { sql: `TRIM(${column}::text) = TRIM(?)`, param: trimmed };
+  return { sql: `LOWER(TRIM(COALESCE(${column.replace(/\.bp_code$/, '.bp_name')}, ''))) = LOWER(TRIM(?))`, param: String(name || '').trim() };
+};
+
+const getCustomerBills = async (tenant_id, { bp_code, bp_name, slice = 'prepared' } = {}) => {
+  const submittedOnly = slice === 'submitted';
+  const party = customerPartySql('h.bp_code', bp_code, bp_name);
+  const result = await db.raw(`
+    WITH asof AS (
+      SELECT (timezone('Asia/Kolkata', now()))::date AS today
+    ),
+    bounds AS (
+      SELECT
+        today,
+        CASE WHEN EXTRACT(MONTH FROM today) >= 4
+             THEN make_date(EXTRACT(YEAR FROM today)::int, 4, 1)
+             ELSE make_date(EXTRACT(YEAR FROM today)::int - 1, 4, 1)
+        END AS fy_start
+      FROM asof
+    )
+    SELECT
+      h.invoice_no::text AS invoice_no,
+      to_char(h.invoice_date::date, 'YYYY-MM-DD') AS invoice_date,
+      h.loc_code,
+      TRIM(h.bp_code::text) AS bp_code,
+      h.bp_name,
+      h.invoice_type,
+      ROUND(COALESCE(h.total_inv_amt, 0)::numeric, 2) AS bill_amt,
+      (h.inv_sub_date IS NOT NULL) AS submitted,
+      to_char(h.inv_sub_date::date, 'YYYY-MM-DD') AS inv_sub_date
+    FROM sss.sst_invoice_hdr h
+    CROSS JOIN bounds b
+    WHERE (h.tenant_id = ? OR (? = 1 AND h.tenant_id IS NULL))
+      AND COALESCE(UPPER(TRIM(h.cancel_flag::text)), '') NOT IN ('Y', 'C', '1', 'TRUE')
+      AND h.invoice_date::date >= b.fy_start
+      AND h.invoice_date::date <= b.today
+      AND ${party.sql}
+      ${submittedOnly ? 'AND h.inv_sub_date IS NOT NULL' : ''}
+    ORDER BY h.invoice_date DESC, h.invoice_no DESC
+  `, [tenant_id, tenant_id, party.param]);
+  return result.rows || [];
+};
+
+const getCustomerReceipts = async (tenant_id, { bp_code, bp_name } = {}) => {
+  const party = customerPartySql('h.bp_code', bp_code, bp_name);
+  const result = await db.raw(`
+    WITH asof AS (
+      SELECT (timezone('Asia/Kolkata', now()))::date AS today
+    ),
+    bounds AS (
+      SELECT
+        today,
+        CASE WHEN EXTRACT(MONTH FROM today) >= 4
+             THEN make_date(EXTRACT(YEAR FROM today)::int, 4, 1)
+             ELSE make_date(EXTRACT(YEAR FROM today)::int - 1, 4, 1)
+        END AS fy_start
+      FROM asof
+    ),
+    lines AS (
+      SELECT
+        h.mr_no::text AS mr_no,
+        to_char(h.mr_date::date, 'YYYY-MM-DD') AS mr_date,
+        h.loc_code,
+        TRIM(h.bp_code::text) AS bp_code,
+        h.bp_name,
+        h.pay_mode,
+        COALESCE(h.mr_reason, 0) AS mr_reason,
+        CASE COALESCE(h.mr_reason, 0)
+          WHEN 1 THEN 'Paid booking'
+          WHEN 2 THEN 'To pay delivery'
+          WHEN 3 THEN 'Bill collection'
+          WHEN 4 THEN 'On account'
+          ELSE 'Receipt'
+        END AS mr_reason_label,
+        ROUND(COALESCE(h.received_amt, 0)::numeric, 2) AS amount,
+        CASE
+          WHEN COALESCE(h.mr_reason, 0) IN (3, 4) THEN GREATEST(
+            ROUND(COALESCE(h.received_amt, 0)::numeric, 2) - ROUND(COALESCE(adj.adj_amt, 0), 2),
+            0
+          )
+          ELSE 0
+        END AS unadjusted
+      FROM sss.sst_mr_hdr h
+      CROSS JOIN bounds b
+      LEFT JOIN LATERAL (
+        SELECT SUM(COALESCE(d.adj_amt, 0)) AS adj_amt
+          FROM sss.sst_bill_adj_dtl d
+         WHERE UPPER(TRIM(d.mr_no::text)) = UPPER(TRIM(h.mr_no::text))
+           AND d.mr_date::date = h.mr_date::date
+           AND UPPER(TRIM(COALESCE(d.mr_loc, ''))) = UPPER(TRIM(h.loc_code::text))
+      ) adj ON TRUE
+      WHERE h.tenant_id = ?
+        AND h.mr_date::date >= b.fy_start
+        AND h.mr_date::date <= b.today
+        AND ${party.sql}
+    )
+    SELECT
+      mr_no, mr_date, loc_code, bp_code, bp_name, pay_mode, mr_reason, mr_reason_label,
+      amount,
+      ROUND((amount - unadjusted)::numeric, 2) AS adjusted,
+      unadjusted
+    FROM lines
+    ORDER BY mr_date DESC, mr_no DESC
+  `, [tenant_id, party.param]);
+  return result.rows || [];
+};
+
 const getCollectionReceipts = async (tenant_id, { period = 'fy', slice = 'receipt' } = {}) => {
   if (!COLLECTION_HIRE_PERIODS.some(([key]) => key === period)) {
     const error = new Error('Unknown collection period');
@@ -2362,6 +2471,8 @@ module.exports = {
   getCollectionBoard,
   getCollectionBills,
   getCollectionReceipts,
+  getCustomerBills,
+  getCustomerReceipts,
   getOutstandingBoard,
   getOutstandingBills,
   getHireBoard,

@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { getDashboardStats, getDashboardOverview, getInTransitVehicleLocations, getInTransitDockets, getOrderBoard, getOrderDockets, getDespatchBoard, getDespatchDockets, getVehicleBoard, getVehicleTrips, getDeliveryBoard, getDeliveryDockets, getRevenueBoard, getRevenueDockets, getCollectionBoard, getCollectionBills, getCollectionReceipts, getOutstandingBoard, getOutstandingBills, getHireBoard, getHireVouchers, getEwbBoard, getEwbBills } = require('./dashboard.controller');
+const { getDashboardStats, getDashboardOverview, getInTransitVehicleLocations, getInTransitDockets, getOrderBoard, getOrderDockets, getDespatchBoard, getDespatchDockets, getVehicleBoard, getVehicleTrips, getDeliveryBoard, getDeliveryDockets, getRevenueBoard, getRevenueDockets, getCollectionBoard, getCollectionBills, getCollectionReceipts, getCustomerBills, getCustomerReceipts, getOutstandingBoard, getOutstandingBills, getHireBoard, getHireVouchers, getEwbBoard, getEwbBills } = require('./dashboard.controller');
 
 router.get('/overview', async (req, res) => {
   try {
@@ -218,6 +218,33 @@ router.get('/ewb/bills', async (req, res) => {
     console.error('Dashboard e-way bills error:', error);
     const status = error.status || 500;
     res.status(status).json({ success: false, message: status === 400 ? error.message : 'Error fetching e-way bills' });
+  }
+});
+
+router.get('/customer/bills', async (req, res) => {
+  try {
+    const data = await getCustomerBills(req.tenant_id, {
+      bp_code: req.query.bp_code,
+      bp_name: req.query.bp_name,
+      slice: req.query.slice,
+    });
+    res.status(200).json({ success: true, data });
+  } catch (error) {
+    console.error('Dashboard customer bills error:', error);
+    res.status(500).json({ success: false, message: 'Error fetching customer bills' });
+  }
+});
+
+router.get('/customer/receipts', async (req, res) => {
+  try {
+    const data = await getCustomerReceipts(req.tenant_id, {
+      bp_code: req.query.bp_code,
+      bp_name: req.query.bp_name,
+    });
+    res.status(200).json({ success: true, data });
+  } catch (error) {
+    console.error('Dashboard customer receipts error:', error);
+    res.status(500).json({ success: false, message: 'Error fetching customer receipts' });
   }
 });
 

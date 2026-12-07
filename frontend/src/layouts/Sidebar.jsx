@@ -15,6 +15,7 @@ import SecurityIcon from "@mui/icons-material/Security";
 import BusinessIcon from "@mui/icons-material/Business";
 import ApartmentIcon from "@mui/icons-material/Apartment";
 import GroupIcon from "@mui/icons-material/Group";
+import DomainIcon from "@mui/icons-material/Domain";
 import MenuBookIcon from "@mui/icons-material/MenuBook";
 import CategoryIcon from "@mui/icons-material/Category";
 import PublicIcon from "@mui/icons-material/Public";
@@ -118,6 +119,7 @@ export default function Sidebar({ isMobileOpen, onToggleMobile }) {
         setOpenFleet(false);
       },
       children: [
+        { path: "/admin/tenants",   label: "Tenant Master",      icon: <DomainIcon /> },
         { path: "/admin/users",     label: "User Master",        icon: <GroupIcon /> },
         { path: "/admin/roles",     label: "Role Master",        icon: <SecurityIcon /> },
         { path: "/admin/menus",     label: "Menu Master",        icon: <MenuBookIcon /> },

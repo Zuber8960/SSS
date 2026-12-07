@@ -56,6 +56,12 @@ const CUSTOMER_SPEC = {
   name: D("all"), total: D("all"), delivered: D("delivered"), undelivered: D("undelivered"),
   billed: INV("all"), submitted: INV("submitted"), realised: INV("submitted"),
   belowCd: D("delivered"), aboveCd: D("delivered"), osDays: D("all"), cn: D("all"), dn: D("all"),
+  preparedNos: { source: "customerBill", kind: "prepared" },
+  preparedAmt: { source: "customerBill", kind: "prepared" },
+  submittedNos: { source: "customerBill", kind: "submitted" },
+  submittedAmt: { source: "customerBill", kind: "submitted" },
+  receiptNos: { source: "customerReceipt", kind: "all" },
+  receiptAmt: { source: "customerReceipt", kind: "all" },
 };
 
 const VENDOR_SPEC = {
@@ -662,6 +668,7 @@ export default function DashboardOverview({ data, loading = false }) {
   const openParty = (section, row, field, pretty) => {
     const vendor = section.startsWith("Vendor");
     const spec = vendor ? (VENDOR_SPEC[field] || VENDOR_SPEC.name) : (CUSTOMER_SPEC[field] || CUSTOMER_SPEC.name);
+    const partyDocs = spec.source === "customerBill" || spec.source === "customerReceipt";
     openDetail({
       section,
       label: `${row.name} · ${pretty}`,
@@ -669,7 +676,11 @@ export default function DashboardOverview({ data, loading = false }) {
       accent: vendor ? "green" : "purple",
       Icon: vendor ? "Factory" : "Group",
       ...spec,
-      preset: vendor ? { vendor: row.name } : { consignor: row.name },
+      preset: vendor
+        ? { vendor: row.name }
+        : partyDocs
+          ? { bpCode: row.bpCode, customer: row.name }
+          : { consignor: row.name },
     });
   };
   const customers = overview.customers || [];

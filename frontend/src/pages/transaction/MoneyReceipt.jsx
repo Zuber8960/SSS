@@ -575,6 +575,16 @@ const collectionCapError = (rows, header) => {
   return `${over[2]} of the selected bills (${fmt(over[0])}) cannot exceed the header ${over[2].toLowerCase()} (${fmt(over[1])})`;
 };
 
+const billTdsBase = (row) => {
+  const balance = num(row.balance_amt);
+  const taxable = num(row.taxable_amt);
+  const gross = num(row.bill_amt);
+  if (taxable > 0 && gross > 0 && balance > 0) return taxable * (balance / gross);
+  return balance / (1 + GST_RATE);
+};
+
+const tdsFromRate = (row, rate) => (billTdsBase(row) * num(rate)) / 100;
+
 const applyBillNet = (row, tdsVal, dedVal) => {
   const balance = Math.round(num(row.balance_amt) * 100) / 100;
   let tds = Math.max(0, num(tdsVal));
@@ -666,6 +676,8 @@ export default function MoneyReceipt() {
   const [editing, setEditing] = useState(null);
   const [editNoMode, setEditNoMode] = useState(false);
   const billRowsRef = useRef([]);
+  const tdsTouched = useRef(new Set());
+  const tdsRateSeen = useRef("");
   const chargeMasterRef = useRef([]);
   const skipCustomerReload = useRef(false);
   billRowsRef.current = billRows;
@@ -906,10 +918,45 @@ export default function MoneyReceipt() {
   const mrIdSet = mrSel?.ids instanceof Set ? mrSel.ids : new Set();
   const selectedReceiptRows = openReceipts.filter((r) => mrIdSet.has(r.id));
   const selectedReceiptNet = selectedReceiptRows.reduce((s, r) => s + num(r.received_amt), 0);
-  const selectedReceiptTds = selectedReceiptRows.reduce((s, r) => s + num(r.tds_amt), 0);
-  const selectedReceiptDed = selectedReceiptRows.reduce((s, r) => s + num(r.deduction_amt), 0);
   const selectedReceiptBill = selectedReceiptRows.reduce((s, r) => s + num(r.bill_amt), 0);
   const selectedReceiptClear = selectedReceiptRows.reduce((s, r) => s + num(r.clear_amt), 0);
+  const headerTdsRate = tbbAdjustOld
+    ? headerCollectionRate(selectedReceiptNet, form.tds_amt, form.deduction_amt)
+    : entryHeader.rate;
+  const rateKey = `${tbbAdjustNew ? "new" : tbbAdjustOld ? "old" : "off"}:${headerTdsRate.toFixed(4)}`;
+  const adjustHeader = {
+    net: selectedReceiptNet,
+    tds: num(form.tds_amt),
+    ded: num(form.deduction_amt),
+    bill: selectedReceiptBill,
+  };
+
+  useEffect(() => {
+    if (!tbbAdjustNew && !tbbAdjustOld) return undefined;
+    if (tdsRateSeen.current !== rateKey) {
+      tdsRateSeen.current = rateKey;
+      tdsTouched.current = new Set();
+    }
+    const ids = billSel?.ids instanceof Set ? billSel.ids : new Set();
+    setOpenBills((prev) => {
+      let changed = false;
+      const next = prev.map((row) => {
+        if (!ids.has(row.id)) {
+          tdsTouched.current.delete(row.id);
+          if (num(row.tds_amt) === 0) return row;
+          changed = true;
+          return applyBillNet(row, 0, row.deduction_amt);
+        }
+        if (tdsTouched.current.has(row.id)) return row;
+        const tds = fmt(tdsFromRate(row, headerTdsRate));
+        if (fmt(row.tds_amt) === tds) return row;
+        changed = true;
+        return applyBillNet(row, tds, row.deduction_amt);
+      });
+      return changed ? next : prev;
+    });
+    return undefined;
+  }, [tbbAdjustNew, tbbAdjustOld, rateKey, billSel, headerTdsRate]);
 
   const partnerFromRow = (row) => {
     if (!row) return null;
@@ -1091,13 +1138,19 @@ export default function MoneyReceipt() {
         old_mr: "",
       };
     } else if (String(updated.mr_action || "") !== String(prev.mr_action || "")) {
-      updated = { ...updated, old_mr: "" };
+      updated = {
+        ...updated,
+        old_mr: "",
+        ...(String(updated.mr_action || "") === "ADJUST_OLD" ? { tds_amt: "0.00", deduction_amt: "0.00" } : {}),
+      };
     }
     setForm(updated);
   };
 
   const onBillCellChange = (id, field, value) => {
-    if (!["tds_amt", "deduction_amt"].includes(field)) return;
+    if (!["tds_amt", "deduction_amt"].includes(field)) return undefined;
+    if (field === "tds_amt") tdsTouched.current.add(id);
+    const current = openBills.find((r) => r.id === id);
     const nextRows = openBills.map((r) => {
       if (r.id !== id) return r;
       return applyBillNet(
@@ -1106,13 +1159,14 @@ export default function MoneyReceipt() {
         field === "deduction_amt" ? value : r.deduction_amt
       );
     });
-    if (tbbEntry) {
+    if (tbbEntry || tbbAdjustOld) {
       const ids = new Set(billIdSet);
       ids.add(id);
-      const cap = collectionCapError(nextRows.filter((r) => ids.has(r.id)), entryHeader);
+      const cap = collectionCapError(nextRows.filter((r) => ids.has(r.id)), tbbAdjustOld ? adjustHeader : entryHeader);
       if (cap) {
+        if (field === "tds_amt") tdsTouched.current.delete(id);
         showError(cap);
-        return;
+        return current;
       }
     }
     setOpenBills(nextRows);
@@ -1122,22 +1176,36 @@ export default function MoneyReceipt() {
       ids.add(id);
       return { type: "include", ids };
     });
+    return nextRows.find((r) => r.id === id);
   };
 
   const onMrSelect = (sm) => {
     const nextIds = sm?.ids instanceof Set ? sm.ids : new Set([...(sm?.ids ?? sm ?? [])]);
     setMrSel({ type: "include", ids: nextIds });
+    const chosen = openReceipts.filter((r) => nextIds.has(r.id));
+    setForm((prev) => ({
+      ...prev,
+      tds_amt: fmt(chosen.reduce((s, r) => s + num(r.tds_amt), 0)),
+      deduction_amt: fmt(chosen.reduce((s, r) => s + num(r.deduction_amt), 0)),
+    }));
   };
 
   const onBillSelect = (sm) => {
     const nextIds = sm?.ids instanceof Set ? sm.ids : new Set([...(sm?.ids ?? sm ?? [])]);
-    if (tbbEntry) {
-      const cap = collectionCapError(openBills.filter((r) => nextIds.has(r.id)), entryHeader);
+    const rated = (tbbAdjustNew || tbbAdjustOld)
+      ? openBills.map((row) => {
+        if (!nextIds.has(row.id) || tdsTouched.current.has(row.id)) return row;
+        return applyBillNet(row, tdsFromRate(row, headerTdsRate), row.deduction_amt);
+      })
+      : openBills;
+    if (tbbEntry || tbbAdjustOld) {
+      const cap = collectionCapError(rated.filter((r) => nextIds.has(r.id)), tbbAdjustOld ? adjustHeader : entryHeader);
       if (cap) {
         showError(cap);
         return;
       }
     }
+    if (rated !== openBills) setOpenBills(rated);
     setBillSel({ type: "include", ids: nextIds });
   };
 
@@ -1368,8 +1436,8 @@ export default function MoneyReceipt() {
       showError("Enter net received amount");
       return;
     }
-    if (tbbEntry) {
-      const cap = collectionCapError(selectedBillRows, entryHeader);
+    if (tbbEntry || tbbAdjustOld) {
+      const cap = collectionCapError(selectedBillRows, tbbAdjustOld ? adjustHeader : entryHeader);
       if (cap) {
         showError(cap);
         return;
@@ -1535,10 +1603,10 @@ export default function MoneyReceipt() {
           remarks: form.remarks,
           mr_reason_label: mrReasonLabel(form.mr_reason),
           received_amt: paidOrToPay ? totals.net : tbbEntry ? form.received_amt : tbbAdjustOld ? selectedReceiptNet : form.received_amt,
-          tds_amt: paidOrToPay ? totals.tds : tbbEntry ? form.tds_amt : tbbAdjustOld ? selectedReceiptTds : form.tds_amt,
-          deduction_amt: paidOrToPay ? totals.ded : tbbEntry ? form.deduction_amt : tbbAdjustOld ? selectedReceiptDed : form.deduction_amt,
+          tds_amt: paidOrToPay ? totals.tds : form.tds_amt,
+          deduction_amt: paidOrToPay ? totals.ded : form.deduction_amt,
           bill_amt: paidOrToPay ? totals.bill : tbbEntry ? entryHeader.bill : tbbAdjustOld ? selectedReceiptBill : form.bill_amt,
-          tds_rate: paidOrToPay ? totals.rate : tbbEntry ? entryHeader.rate : form.tds_rate,
+          tds_rate: paidOrToPay ? totals.rate : (tbbEntry || tbbAdjustOld) ? headerTdsRate : form.tds_rate,
           remaining_bill: tbbEntry ? entryRemain.bill : null,
           remaining_net: tbbEntry ? entryRemain.net : null,
           remaining_tds: tbbEntry ? entryRemain.tds : null,
@@ -1709,9 +1777,10 @@ export default function MoneyReceipt() {
               ) : tbbAdjustOld ? (
                 <>
                   <TextField label="Net Received Amt" size="small" value={fmt(selectedReceiptNet)} disabled sx={fieldSx} />
-                  <TextField label="TDS Amt" size="small" value={fmt(selectedReceiptTds)} disabled sx={fieldSx} />
-                  <TextField label="Other Ded" size="small" value={fmt(selectedReceiptDed)} disabled sx={fieldSx} />
+                  <FormField label="TDS Amt" name="tds_amt" form={form} setForm={handleSetForm} />
+                  <FormField label="Other Ded" name="deduction_amt" form={form} setForm={handleSetForm} />
                   <TextField label="Bill / Docket Amt" size="small" value={fmt(selectedReceiptBill)} disabled sx={fieldSx} />
+                  <TextField label="TDS Rate %" size="small" value={fmt(headerTdsRate)} disabled sx={fieldSx} />
                   <TextField label="Balance to adjust" size="small" value={fmt(selectedReceiptClear)} disabled sx={fieldSx} />
                 </>
               ) : tbbEntry ? (
@@ -1744,10 +1813,12 @@ export default function MoneyReceipt() {
           {!selectedCustomer
             ? "Select a customer to see the open bills."
             : tbbAdjustOld
-              ? `Tick one receipt and the bills it should clear, or several receipts against one bill. Selected receipt balance ${fmt(selectedReceiptClear)}. Selected bills ${fmt(selectedBillAmt)}.`
-              : openBills.length
-                ? `Enter net received, TDS and other deduction in the header. Bill amount is ${fmt(entryHeader.bill)}. Tick bills and enter their TDS and other deduction. Selected bill amount ${fmt(selectedBillAmt)} and net received ${fmt(tbbNet)} cannot exceed the header. Remaining on receipt ${fmt(entryRemain.bill)}.`
-                : "This customer has no open bills at this branch. The full header amount remains on the receipt."}
+              ? `TDS rate is ${fmt(headerTdsRate)}%. Bill TDS follows that rate and can be changed. Other deduction can be entered on each bill. Receipt balance ${fmt(selectedReceiptClear)}. Selected bills ${fmt(selectedBillAmt)}.`
+              : tbbAdjustNew && openBills.length
+                ? `Header TDS rate is ${fmt(entryHeader.rate)}%. Bill TDS follows that rate and can be changed. Other deduction can be entered on each bill. Selected bill amount ${fmt(selectedBillAmt)} cannot exceed the header. Remaining on receipt ${fmt(entryRemain.bill)}.`
+                : openBills.length
+                  ? `Enter net received, TDS and other deduction in the header. Bill amount is ${fmt(entryHeader.bill)}. Tick bills and enter their TDS and other deduction. Selected bill amount ${fmt(selectedBillAmt)} and net received ${fmt(tbbNet)} cannot exceed the header. Remaining on receipt ${fmt(entryRemain.bill)}.`
+                  : "This customer has no open bills at this branch. The full header amount remains on the receipt."}
         </div>
         )}
 

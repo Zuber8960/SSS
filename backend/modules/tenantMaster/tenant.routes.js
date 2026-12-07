@@ -2,6 +2,22 @@ const express = require('express');
 const jwt = require('jsonwebtoken');
 const router = express.Router();
 const TenantController = require('./tenant.controller');
+const authMiddleware = require('../../middleware/authMiddleware');
+const adminMiddleware = require('../../middleware/adminMiddleware');
+
+const sendTenantError = (res, error, fallback) => {
+  if (error.status) {
+    return res.status(error.status).json({ success: false, message: error.message });
+  }
+  if (error.code === '23505') {
+    return res.status(409).json({
+      success: false,
+      message: 'A tenant with this login user id or tenant code already exists',
+    });
+  }
+  console.error(fallback, error);
+  return res.status(500).json({ success: false, message: fallback });
+};
 
 /**
  * GET /
@@ -76,6 +92,42 @@ router.post('/login', async (req, res) => {
       success: false,
       message: 'Error during tenant authentication'
     });
+  }
+});
+
+router.get('/manage', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const tenants = await TenantController.listTenants();
+    res.status(200).json({ success: true, data: tenants });
+  } catch (error) {
+    sendTenantError(res, error, 'Error fetching tenants');
+  }
+});
+
+router.post('/manage', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const tenant = await TenantController.createTenant(req.body, req.user.userId);
+    res.status(201).json({ success: true, message: 'Tenant created successfully', data: tenant });
+  } catch (error) {
+    sendTenantError(res, error, 'Error creating tenant');
+  }
+});
+
+router.put('/manage/:recId', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const tenant = await TenantController.updateTenant(req.params.recId, req.body, req.user.userId);
+    res.status(200).json({ success: true, message: 'Tenant updated successfully', data: tenant });
+  } catch (error) {
+    sendTenantError(res, error, 'Error updating tenant');
+  }
+});
+
+router.delete('/manage/:recId', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    await TenantController.deleteTenant(req.params.recId, req.user.userId);
+    res.status(200).json({ success: true, message: 'Tenant deleted successfully' });
+  } catch (error) {
+    sendTenantError(res, error, 'Error deleting tenant');
   }
 });
 

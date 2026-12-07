@@ -4,6 +4,7 @@ import MasterPortal from "./pages/MasterPortal";
 import TenantLoginPage from "./pages/TenantLoginPage";
 import DashboardPage from "./pages/DashboardPage";
 import UserPage from "./pages/admin/UserPage";
+import TenantPage from "./pages/admin/TenantPage";
 import RolePage from "./pages/admin/RolePage";
 import MenuPage from "./pages/admin/MenuPage";
 import UserRolePage from "./pages/admin/UserRolePage";
@@ -57,6 +58,7 @@ const appRoutes = [
   { path: "/login",              element: <Navigate to="/" replace />, protected: false },
 { path: "/dashboard", element: <DashboardPage />, protected: true },
   { path: "/admin/users", element: <UserPage />, protected: true },
+  { path: "/admin/tenants", element: <TenantPage />, protected: true },
   { path: "/admin/roles", element: <RolePage />, protected: true },
   { path: "/admin/menus", element: <MenuPage />, protected: true },
   { path: "/admin/user-role", element: <UserRolePage />, protected: true },

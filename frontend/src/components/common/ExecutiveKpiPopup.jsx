@@ -19,7 +19,7 @@ import {
 import { DataTable } from "./MasterPage";
 import { fetchAllDockets } from "../../utils/docket";
 import { fetchAllInvoices, fetchBilledDocketNos } from "../../utils/customerBill";
-import { fetchInTransitDockets } from "../../utils/dashboard";
+import { fetchCustomerBills, fetchCustomerReceipts, fetchInTransitDockets } from "../../utils/dashboard";
 import { fetchAllManifests } from "../../utils/manifest";
 import { fetchAllLorries } from "../../utils/lorryMaster";
 import { fetchAllHireVouchers } from "../../utils/hireVoucher";
@@ -171,6 +171,42 @@ const ewbColumns = [
   { key: "ewb_valid", label: "EWB Valid Upto", minWidth: 130 },
 ];
 
+const rupee = (value) => `₹${num(value).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+const billTypeLabel = (value) => ({
+  R: "Regular",
+  C: "Regular",
+  D: "Debit Note",
+  DN: "Debit Note",
+  CM: "Complimentary",
+}[String(value || "").trim().toUpperCase()] || value || "");
+
+const customerBillColumns = [
+  { key: "invoice_no", label: "Bill No", minWidth: 110 },
+  { key: "invoice_date", label: "Bill Date", minWidth: 110 },
+  { key: "loc_code", label: "Branch", minWidth: 90 },
+  { key: "invoice_type", label: "Type", minWidth: 110 },
+  { key: "bill_amt", label: "Bill Amount", minWidth: 130 },
+  { key: "inv_sub_date", label: "Submitted On", minWidth: 120 },
+  {
+    key: "bill_status", label: "Status", minWidth: 120,
+    render: (r) => (r.submitted
+      ? statusPill(r.bill_status, "#ecfdf5", "#047857", "#a7f3d0")
+      : statusPill(r.bill_status, "#eff6ff", "#1d4ed8", "#bfdbfe")),
+  },
+];
+
+const customerReceiptColumns = [
+  { key: "mr_no", label: "Receipt No", minWidth: 130 },
+  { key: "mr_date", label: "Receipt Date", minWidth: 110 },
+  { key: "loc_code", label: "Branch", minWidth: 90 },
+  { key: "pay_mode", label: "Pay Mode", minWidth: 100 },
+  { key: "mr_reason_label", label: "Reason", minWidth: 140 },
+  { key: "amount", label: "Amount", minWidth: 120 },
+  { key: "adjusted", label: "Adjusted", minWidth: 120 },
+  { key: "unadjusted", label: "Unadjusted", minWidth: 130 },
+];
+
 const invoiceColumns = [
   { key: "invoice_no", label: "Invoice No", minWidth: 130 },
   { key: "invoice_date", label: "Invoice Date", minWidth: 110 },
@@ -293,6 +329,14 @@ const passesFilters = (row, filters) => {
   if (filters.vendor) {
     if (String(row.vendor_name || "").trim().toLowerCase() !== String(filters.vendor).trim().toLowerCase()) return false;
   }
+  if (filters.bpCode && String(filters.bpCode).trim() && String(filters.bpCode).trim() !== "-") {
+    const sameCode = (value) => {
+      const text = String(value ?? "").trim();
+      const asNumber = Number(text);
+      return Number.isFinite(asNumber) ? String(asNumber) : text;
+    };
+    if (sameCode(row.bp_code) !== sameCode(filters.bpCode)) return false;
+  }
   if (row._rawDate) {
     const d = isoOf(row._rawDate);
     if (!d) return false;
@@ -316,6 +360,8 @@ export default function ExecutiveKpiPopup({ open, detail, onClose }) {
     to: todayIso(),
     vendor: spec.preset?.vendor || "",
     partyConsignor: spec.preset?.consignor || "",
+    bpCode: spec.preset?.bpCode || "",
+    customer: spec.preset?.customer || "",
   };
 
   const [filters, setFilters] = useState(initialFilters);
@@ -329,6 +375,8 @@ export default function ExecutiveKpiPopup({ open, detail, onClose }) {
   const [manifests, setManifests] = useState([]);
   const [lorries, setLorries] = useState([]);
   const [hires, setHires] = useState([]);
+  const [customerBills, setCustomerBills] = useState([]);
+  const [customerReceipts, setCustomerReceipts] = useState([]);
   const [locations, setLocations] = useState([]);
   const [locTowns, setLocTowns] = useState([]);
   const [partners, setPartners] = useState([]);
@@ -363,6 +411,19 @@ export default function ExecutiveKpiPopup({ open, detail, onClose }) {
     if (source === "hire") {
       jobs.push(remember("hires", () => fetchAllHireVouchers()).then((d) => { if (!cancelled) setHires(d); }));
     }
+    if (source === "customerBill") {
+      jobs.push(fetchCustomerBills({
+        bp_code: spec.preset?.bpCode || "",
+        bp_name: spec.preset?.customer || "",
+        slice: kind === "submitted" ? "submitted" : "prepared",
+      }).then((d) => { if (!cancelled) setCustomerBills(Array.isArray(d) ? d : []); }));
+    }
+    if (source === "customerReceipt") {
+      jobs.push(fetchCustomerReceipts({
+        bp_code: spec.preset?.bpCode || "",
+        bp_name: spec.preset?.customer || "",
+      }).then((d) => { if (!cancelled) setCustomerReceipts(Array.isArray(d) ? d : []); }));
+    }
 
     Promise.allSettled(jobs).then((results) => {
       if (cancelled) return;
@@ -370,7 +431,7 @@ export default function ExecutiveKpiPopup({ open, detail, onClose }) {
       setLoading(false);
     });
     return () => { cancelled = true; };
-  }, [open, spec.source, spec.kind]);
+  }, [open, spec.source, spec.kind, spec.preset?.bpCode, spec.preset?.customer]);
 
   // Town list comes only from the location-town master for the chosen location.
   useEffect(() => {
@@ -473,6 +534,23 @@ export default function ExecutiveKpiPopup({ open, detail, onClose }) {
         vha_total_amt: num(h.vha_total_amt).toFixed(2),
         vha_advance_total: num(h.vha_advance_total).toFixed(2),
       }));
+    } else if (source === "customerBill") {
+      list = customerBills.map((bill) => ({
+        ...bill,
+        _rawDate: bill.invoice_date,
+        invoice_type: billTypeLabel(bill.invoice_type),
+        bill_amt: rupee(bill.bill_amt),
+        bill_status: bill.submitted ? "Submitted" : "Prepared",
+        submitted: Boolean(bill.submitted),
+      }));
+    } else if (source === "customerReceipt") {
+      list = customerReceipts.map((receipt) => ({
+        ...receipt,
+        _rawDate: receipt.mr_date,
+        amount: rupee(receipt.amount),
+        adjusted: rupee(receipt.adjusted),
+        unadjusted: rupee(receipt.unadjusted),
+      }));
     } else {
       list = dockets.filter((d) => matchesKind(d, kind, billed)).map((d) => ({
         ...d,
@@ -490,22 +568,28 @@ export default function ExecutiveKpiPopup({ open, detail, onClose }) {
         row.docket_pickup_town, row.docket_dly_town, row.docket_load_type, row.invoice_no,
         row.bp_name, row.loc_code, row.desp_veh_no, row.mnf_no, row.mnf_loc, row.mnf_to_loc,
         row.vehicle_no, row.owner_name, row.vha_no, row.vendor_name, row.vehicle_regis_no,
-        row.ewb_no,
+        row.ewb_no, row.mr_no, row.pay_mode, row.mr_reason_label, row.bill_status,
       ]))
       .map((row, i) => ({
         ...row,
-        id: `${row.docket_no || row.invoice_no || row.mnf_no || row.vha_no || row.vehicle_no || "row"}_${i}`,
+        id: `${row.docket_no || row.invoice_no || row.mr_no || row.mnf_no || row.vha_no || row.vehicle_no || "row"}_${i}`,
         docket_date: row.docket_date ? toDate(row._rawDate || row.docket_date) : row.docket_date,
         invoice_date: row.invoice_date ? toDate(row._rawDate || row.invoice_date) : row.invoice_date,
+        inv_sub_date: row.inv_sub_date ? toDate(row.inv_sub_date) : "",
+        mr_date: row.mr_date ? toDate(row._rawDate || row.mr_date) : row.mr_date,
         mnf_date: row.mnf_date ? toDate(row._rawDate || row.mnf_date) : row.mnf_date,
         vha_date: row.vha_date ? toDate(row._rawDate || row.vha_date) : row.vha_date,
         ewb_valid: row.ewb_valid ? toDate(row.ewb_valid) : row.ewb_valid,
       }));
-  }, [spec.source, spec.kind, spec.fleet, dockets, inTransit, invoices, billedNos, manifests, lorries, hires, filters, search]);
+  }, [spec.source, spec.kind, spec.fleet, dockets, inTransit, invoices, billedNos, manifests, lorries, hires, customerBills, customerReceipts, filters, search]);
 
   const columns = spec.kind === "ewbToday"
     ? ewbColumns
-    : spec.source === "invoice"
+    : spec.source === "customerBill"
+      ? customerBillColumns
+      : spec.source === "customerReceipt"
+        ? customerReceiptColumns
+        : spec.source === "invoice"
       ? invoiceColumns
       : spec.source === "vehicle"
         ? vehicleColumns
@@ -625,6 +709,10 @@ export default function ExecutiveKpiPopup({ open, detail, onClose }) {
             sx={{ textTransform: "none", fontWeight: 700, fontSize: 11, color: strong, borderColor: `${strong}55`, borderRadius: 1.5, height: 28, minWidth: 0, px: 1 }}>
             Reset
           </Button>
+          {filters.customer && (
+            <Chip label={filters.customer}
+              sx={{ height: 24, fontSize: 11, fontWeight: 700, background: soft, color: strong, "& .MuiChip-label": { px: 1, fontSize: 11 } }} />
+          )}
           {filters.partyConsignor && filters.consignor === ALL && (
             <Chip label={`Consignor: ${filters.partyConsignor}`} onDelete={() => setFilters((f) => ({ ...f, partyConsignor: "" }))}
               sx={{ height: 24, fontSize: 11, fontWeight: 700, background: soft, color: strong, "& .MuiChip-label": { px: 1, fontSize: 11 } }} />
@@ -635,7 +723,7 @@ export default function ExecutiveKpiPopup({ open, detail, onClose }) {
           )}
         </Box>
 
-        <Box sx={{ display: "flex", gap: 0.8, alignItems: "center", mb: 0.6 }}>
+        <Box sx={{ display: "flex", gap: 0.8, alignItems: "center", flexWrap: "wrap", mb: 0.6 }}>
           <TextField
             size="small"
             value={search}
@@ -662,6 +750,14 @@ export default function ExecutiveKpiPopup({ open, detail, onClose }) {
               },
             }}
           />
+          {spec.source === "customerBill" && (
+            <Chip label={`Bill amount ${rupee(rows.reduce((sum, row) => sum + num(String(row.bill_amt).replace(/[₹,\s]/g, "")), 0))}`}
+              sx={{ height: 24, fontWeight: 700, fontSize: 11, background: "#fff", color: strong, border: `1px solid ${strong}33`, "& .MuiChip-label": { fontSize: 11, px: 0.8 } }} />
+          )}
+          {spec.source === "customerReceipt" && (
+            <Chip label={`Amount ${rupee(rows.reduce((sum, row) => sum + num(String(row.amount).replace(/[₹,\s]/g, "")), 0))} · Adjusted ${rupee(rows.reduce((sum, row) => sum + num(String(row.adjusted).replace(/[₹,\s]/g, "")), 0))} · Unadjusted ${rupee(rows.reduce((sum, row) => sum + num(String(row.unadjusted).replace(/[₹,\s]/g, "")), 0))}`}
+              sx={{ height: 24, fontWeight: 700, fontSize: 11, background: "#fff", color: strong, border: `1px solid ${strong}33`, "& .MuiChip-label": { fontSize: 11, px: 0.8 } }} />
+          )}
           <Chip
             icon={<TableRowsIcon sx={{ fontSize: "13px !important", color: `${strong} !important` }} />}
             label={`${rows.length} record${rows.length === 1 ? "" : "s"}`}
@@ -708,9 +804,13 @@ export default function ExecutiveKpiPopup({ open, detail, onClose }) {
 
         <Box sx={{ mt: 1, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 2 }}>
           <span style={{ fontSize: 11.5, color: "#9ca3af", fontWeight: 600 }}>
-            {spec.source === "fleet"
-              ? "Fleet register. Loc, type and the other lists apply. Dates apply to trip records."
-              : "Filtered by loc, town, consignor, consignee, type and docket or bill date. All is the default."}
+            {spec.source === "customerBill"
+              ? "This FY bills for this customer. Submitted on is filled once the bill is submitted."
+              : spec.source === "customerReceipt"
+                ? "This FY receipts for this customer. Adjusted plus unadjusted equals the receipt amount."
+                : spec.source === "fleet"
+                  ? "Fleet register. Loc, type and the other lists apply. Dates apply to trip records."
+                  : "Filtered by loc, town, consignor, consignee, type and docket or bill date. All is the default."}
           </span>
           <Button onClick={onClose} size="small" variant="outlined" sx={{
             textTransform: "none", fontWeight: 700, color: strong, borderColor: `${strong}55`, borderRadius: 2,

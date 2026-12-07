@@ -51,6 +51,12 @@ export const fetchCollectionBills = (params) =>
 export const fetchCollectionReceipts = (params) =>
   Api.get('/dashboard/collection/receipts', { params }).then(r => r.data.data || []);
 
+export const fetchCustomerBills = (params) =>
+  Api.get('/dashboard/customer/bills', { params }).then(r => r.data.data || []);
+
+export const fetchCustomerReceipts = (params) =>
+  Api.get('/dashboard/customer/receipts', { params }).then(r => r.data.data || []);
+
 export const fetchOutstandingBoard = () =>
   Api.get('/dashboard/outstanding').then(r => r.data.data);
 
