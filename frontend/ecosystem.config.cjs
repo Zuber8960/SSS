@@ -8,7 +8,7 @@ module.exports = {
   apps: [
     {
       name: "frontend-cargoyaan",
-      script: "node_modules/.bin/serve",
+      script: "node_modules/serve/build/main.js",
       args: `-s dist -l ${port}`,
       env: {
         NODE_ENV: "production"
