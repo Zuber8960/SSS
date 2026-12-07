@@ -13,18 +13,26 @@ app.use(express.urlencoded({ limit: '50mb', extended: true, parameterLimit: 1000
 
 console.log('FRONTEND_URL =', process.env.FRONTEND_URL);
 
+const ALLOWED_ORIGINS = [
+  'http://198.38.86.85',
+  'http://localhost:4040',
+  'http://198.38.86.85:4040',
+  'http://saralsamadhan.in',
+  'https://saralsamadhan.in',
+  'http://erp.saralsamadhan.in',
+  'https://erp.saralsamadhan.in',
+  'http://cargoyaan.saralsamadhan.in',
+  'https://cargoyaan.saralsamadhan.in',
+  process.env.FRONTEND_URL
+];
+
 // CORS configuration
 app.use(cors({
-  origin: [
-    'http://198.38.86.85',
-    'http://localhost:4040',
-    'http://198.38.86.85:4040',
-    "http://saralsamadhan.in",
-    "https://saralsamadhan.in",
-    "http://erp.saralsamadhan.in",
-    "https://erp.saralsamadhan.in",
-    process.env.FRONTEND_URL
-  ],
+  origin: (origin, callback) => {
+    if (!origin) return callback(null, true);
+    const isAllowed = ALLOWED_ORIGINS.includes(origin) || /^http:\/\/192\.168\.\d+\.\d+(:\d+)?$/.test(origin);
+    callback(isAllowed ? null : new Error('Not allowed by CORS'), isAllowed);
+  },
   credentials: true
 }));
 
