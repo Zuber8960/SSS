@@ -17,8 +17,8 @@ console.log('FRONTEND_URL =', process.env.FRONTEND_URL);
 app.use(cors({
   origin: [
     'http://198.38.86.85',
-    'http://localhost:4000',
-    'http://198.38.86.85:4000',
+    'http://localhost:4040',
+    'http://198.38.86.85:4040',
     "http://saralsamadhan.in",
     "https://saralsamadhan.in",
     "http://erp.saralsamadhan.in",
