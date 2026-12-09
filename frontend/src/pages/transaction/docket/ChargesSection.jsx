@@ -73,7 +73,8 @@ const calculateChargeRow = (row, rows, invValue, docketRate = 0, rateUom = "", c
       chargeAmount = (base * userValue) / 100;
     }
   } else if (row.charge_code === "DK03") {
-    chargeAmount = (inv * toNumber(row.user_code)) / 100;
+    // A stored FOV of ₹50 is a fixed rupee charge. Any other rate stays a percent of invoice value.
+    chargeAmount = row.fixed_amt ? toNumber(row.user_code) : (inv * toNumber(row.user_code)) / 100;
   } else if (row.charge_code === "DK04") {
     const userValue = toNumber(row.user_code);
     // Below 1 is the existing percentage of invoice value (for example 0.20).
@@ -168,6 +169,9 @@ const ChargesSection = forwardRef(function ChargesSection({
         if (existing.charge_code === "DK02" && savedRate === 50 && savedAmt === 50) {
           return { ...existing, fixed_amt: true };
         }
+        if (existing.charge_code === "DK03" && savedAmt === 50 && (savedRate === 50 || savedRate === 0)) {
+          return { ...existing, user_code: 50, fixed_amt: true };
+        }
         return existing;
       }
       return {
@@ -258,7 +262,7 @@ const ChargesSection = forwardRef(function ChargesSection({
           return {
             ...row,
             user_code: value,
-            fixed_amt: row.charge_code === "DK02" && isFixed,
+            fixed_amt: (row.charge_code === "DK02" || row.charge_code === "DK03") && isFixed,
           };
         });
         const recalculated = recalculateChargeList(

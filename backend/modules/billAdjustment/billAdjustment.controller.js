@@ -142,7 +142,7 @@ async function getOpenBills({ loc_code, bp_code, bp_name, bp_id }) {
         COALESCE(tax.igst_amt, 0) AS igst_amt,
         COALESCE(tax.cgst_amt, 0) AS cgst_amt,
         COALESCE(tax.sgst_amt, 0) AS sgst_amt,
-        COALESCE(h.total_inv_amt, 0) - COALESCE(a.adj_amt, 0) AS balance_amt
+        COALESCE(h.total_inv_amt, 0) - COALESCE(a.adj_amt, 0) - COALESCE(cn.cn_amt, 0) AS balance_amt
       FROM sss.sst_invoice_hdr h
       LEFT JOIN (
         SELECT
@@ -156,6 +156,18 @@ async function getOpenBills({ loc_code, bp_code, bp_name, bp_id }) {
         ON a.invoice_no = UPPER(TRIM(h.invoice_no::text))
        AND a.invoice_date = CAST(h.invoice_date AS DATE)
        AND a.invoice_loc = UPPER(TRIM(h.loc_code::text))
+      LEFT JOIN (
+        SELECT UPPER(TRIM(orig_invoice_no::text)) AS invoice_no,
+               CAST(orig_invoice_date AS DATE) AS invoice_date,
+               UPPER(TRIM(COALESCE(orig_invoice_loc, '')::text)) AS invoice_loc,
+               SUM(COALESCE(total_amt, 0)) AS cn_amt
+          FROM sss.sst_credit_note_hdr
+         WHERE COALESCE(UPPER(TRIM(cancel_flag::text)), '') NOT IN ('Y', 'C', '1', 'TRUE')
+         GROUP BY 1, 2, 3
+      ) cn
+        ON cn.invoice_no = UPPER(TRIM(h.invoice_no::text))
+       AND cn.invoice_date = CAST(h.invoice_date AS DATE)
+       AND cn.invoice_loc = UPPER(TRIM(h.loc_code::text))
       LEFT JOIN (
         SELECT
           UPPER(TRIM(invoice_no::text)) AS invoice_no,
@@ -172,7 +184,7 @@ async function getOpenBills({ loc_code, bp_code, bp_name, bp_id }) {
        AND tax.invoice_date = CAST(h.invoice_date AS DATE)
        AND tax.invoice_loc = UPPER(TRIM(h.loc_code::text))
       WHERE COALESCE(UPPER(TRIM(h.cancel_flag::text)), '') NOT IN ('Y', 'C', '1', 'TRUE')
-        AND COALESCE(h.total_inv_amt, 0) - COALESCE(a.adj_amt, 0) > 0.009
+        AND COALESCE(h.total_inv_amt, 0) - COALESCE(a.adj_amt, 0) - COALESCE(cn.cn_amt, 0) > 0.009
         AND (${parts.join(' OR ')})
       ORDER BY h.invoice_date ASC, h.invoice_no ASC`,
     params
@@ -217,7 +229,7 @@ async function saveAdjustment(payload = {}, company_code = null, userId = null) 
       const invoiceLoc = locOf(d.invoice_loc || d.bill_loc || loc);
       if (!invoiceNo || !invoiceDate || !invoiceLoc) continue;
       const cancelled = await trx('sss.sst_invoice_hdr')
-        .whereRaw('CAST(invoice_no AS INTEGER) = CAST(? AS INTEGER)', [invoiceNo])
+        .whereRaw('UPPER(TRIM(invoice_no::text)) = UPPER(TRIM(?::text))', [invoiceNo])
         .andWhereRaw('CAST(invoice_date AS DATE) = CAST(? AS DATE)', [invoiceDate])
         .andWhereRaw('UPPER(TRIM(loc_code::text)) = UPPER(TRIM(?))', [invoiceLoc])
         .whereRaw("COALESCE(UPPER(TRIM(cancel_flag::text)), '') IN ('Y', 'C', '1', 'TRUE')")

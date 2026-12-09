@@ -91,7 +91,7 @@ const splitGst = (taxable, branchGstin, customerGstin) => {
 
 async function nextInvoiceNo(loc, trx) {
   const result = await trx.raw(
-    `SELECT COALESCE(MAX(CAST(invoice_no AS INTEGER)), 0) + 1 AS next_no
+    `SELECT COALESCE(MAX(CASE WHEN TRIM(invoice_no::text) ~ '^[0-9]+$' THEN TRIM(invoice_no::text)::integer END), 0) + 1 AS next_no
      FROM sss.sst_invoice_hdr
      WHERE UPPER(TRIM(loc_code::text)) = UPPER(TRIM(?))`,
     [loc]
@@ -165,7 +165,7 @@ async function getPendingCustomers({ loc_code, mr_reason, mr_date, company_code 
     const result = await db.raw(
       `SELECT bp.record_id::text AS bp_id,
               COUNT(*)::int AS item_count,
-              SUM(COALESCE(h.total_inv_amt, 0) - COALESCE(a.adj_amt, 0)) AS amount
+              SUM(COALESCE(h.total_inv_amt, 0) - COALESCE(a.adj_amt, 0) - COALESCE(cn.cn_amt, 0)) AS amount
          FROM sss.sst_invoice_hdr h
          LEFT JOIN (
            SELECT UPPER(TRIM(invoice_no::text)) AS invoice_no,
@@ -178,6 +178,18 @@ async function getPendingCustomers({ loc_code, mr_reason, mr_date, company_code 
            ON a.invoice_no = UPPER(TRIM(h.invoice_no::text))
           AND a.invoice_date = CAST(h.invoice_date AS DATE)
           AND a.invoice_loc = UPPER(TRIM(h.loc_code::text))
+         LEFT JOIN (
+           SELECT UPPER(TRIM(orig_invoice_no::text)) AS invoice_no,
+                  CAST(orig_invoice_date AS DATE) AS invoice_date,
+                  UPPER(TRIM(COALESCE(orig_invoice_loc, '')::text)) AS invoice_loc,
+                  SUM(COALESCE(total_amt, 0)) AS cn_amt
+             FROM sss.sst_credit_note_hdr
+            WHERE COALESCE(UPPER(TRIM(cancel_flag::text)), '') NOT IN ('Y', 'C', '1', 'TRUE')
+            GROUP BY 1, 2, 3
+         ) cn
+           ON cn.invoice_no = UPPER(TRIM(h.invoice_no::text))
+          AND cn.invoice_date = CAST(h.invoice_date AS DATE)
+          AND cn.invoice_loc = UPPER(TRIM(h.loc_code::text))
          JOIN LATERAL (
            SELECT p.record_id
              FROM sss.ssm_business_partner p
@@ -198,7 +210,7 @@ async function getPendingCustomers({ loc_code, mr_reason, mr_date, company_code 
             LIMIT 1
          ) bp ON TRUE
         WHERE COALESCE(UPPER(TRIM(h.cancel_flag::text)), '') NOT IN ('Y', 'C', '1', 'TRUE')
-          AND COALESCE(h.total_inv_amt, 0) - COALESCE(a.adj_amt, 0) > 0.009
+          AND COALESCE(h.total_inv_amt, 0) - COALESCE(a.adj_amt, 0) - COALESCE(cn.cn_amt, 0) > 0.009
           AND UPPER(TRIM(h.loc_code::text)) = UPPER(TRIM(?))
           AND (
             h.tenant_id = ? OR h.company_code = ?
@@ -409,7 +421,7 @@ async function clearedBillsForReceipt(mr) {
         COALESCE(m.tds_amt, 0) AS tds_amt,
         COALESCE(m.deduction_amt, 0) AS deduction_amt,
         COALESCE(d.adj_amt, 0) AS adj_amt,
-        COALESCE(h.total_inv_amt, 0) - COALESCE(alladj.adj_amt, 0) + COALESCE(d.adj_amt, 0) AS balance_amt
+        COALESCE(h.total_inv_amt, 0) - COALESCE(alladj.adj_amt, 0) - COALESCE(cn.cn_amt, 0) + COALESCE(d.adj_amt, 0) AS balance_amt
       FROM sss.sst_bill_adj_dtl d
       LEFT JOIN sss.sst_invoice_hdr h
         ON UPPER(TRIM(h.invoice_no::text)) = UPPER(TRIM(d.invoice_no::text))
@@ -426,7 +438,19 @@ async function clearedBillsForReceipt(mr) {
       ) alladj
         ON alladj.invoice_no = UPPER(TRIM(d.invoice_no::text))
        AND alladj.invoice_date = CAST(d.invoice_date AS DATE)
-       AND alladj.invoice_loc = UPPER(TRIM(COALESCE(d.invoice_loc, '')::text))
+        AND alladj.invoice_loc = UPPER(TRIM(COALESCE(d.invoice_loc, '')::text))
+      LEFT JOIN (
+        SELECT UPPER(TRIM(orig_invoice_no::text)) AS invoice_no,
+               CAST(orig_invoice_date AS DATE) AS invoice_date,
+               UPPER(TRIM(COALESCE(orig_invoice_loc, '')::text)) AS invoice_loc,
+               SUM(COALESCE(total_amt, 0)) AS cn_amt
+          FROM sss.sst_credit_note_hdr
+         WHERE COALESCE(UPPER(TRIM(cancel_flag::text)), '') NOT IN ('Y', 'C', '1', 'TRUE')
+         GROUP BY 1, 2, 3
+      ) cn
+        ON cn.invoice_no = UPPER(TRIM(d.invoice_no::text))
+       AND cn.invoice_date = CAST(d.invoice_date AS DATE)
+       AND cn.invoice_loc = UPPER(TRIM(COALESCE(d.invoice_loc, '')::text))
       LEFT JOIN (
         SELECT
           UPPER(TRIM(invoice_no::text)) AS invoice_no,
@@ -557,7 +581,14 @@ async function selectedBillBalances(trx, bills, header, loc, company_code) {
       .andWhereRaw('UPPER(TRIM(COALESCE(invoice_loc, \'\'))) = UPPER(TRIM(?))', [invoiceLoc])
       .sum({ adj_amt: 'adj_amt' })
       .first();
-    const balance = round2(n(inv.total_inv_amt) - n(adj?.adj_amt));
+    const credited = await trx('sss.sst_credit_note_hdr')
+      .whereRaw('UPPER(TRIM(orig_invoice_no::text)) = UPPER(TRIM(?))', [invoiceNo])
+      .andWhereRaw('CAST(orig_invoice_date AS DATE) = CAST(? AS DATE)', [invoiceDate])
+      .andWhereRaw('UPPER(TRIM(COALESCE(orig_invoice_loc, \'\'))) = UPPER(TRIM(?))', [invoiceLoc])
+      .whereRaw(`COALESCE(UPPER(TRIM(cancel_flag::text)), '') NOT IN ('Y', 'C', '1', 'TRUE')`)
+      .sum({ cn_amt: 'total_amt' })
+      .first();
+    const balance = round2(n(inv.total_inv_amt) - n(adj?.adj_amt) - n(credited?.cn_amt));
     if (balance <= 0.009) throw new Error(`Bill ${invoiceNo} is already cleared`);
     const tax = await trx('sss.sst_invoice_dtl')
       .whereRaw('UPPER(TRIM(invoice_no::text)) = UPPER(TRIM(?))', [invoiceNo])
@@ -634,12 +665,13 @@ async function clearSelectedBills(trx, { loc, saved, header, company_code, userI
 async function saveBranchBill(trx, { header, lines, company_code, userId, mrDate, priorBill }) {
   const invoiceDate = toDate(priorBill?.invoice_date) || toDate(mrDate) || toDate(header.mr_date);
   if (!invoiceDate) throw new Error('Bill date is required');
-  let invoiceNo = n(priorBill?.invoice_no);
+  let invoiceNo = String(priorBill?.invoice_no ?? '').trim();
+  if (invoiceNo === '0') invoiceNo = '';
   const invoiceLoc = BILL_LOC;
   let existing = null;
   if (invoiceNo) {
     existing = await trx('sss.sst_invoice_hdr')
-      .whereRaw('CAST(invoice_no AS INTEGER) = CAST(? AS INTEGER)', [invoiceNo])
+      .whereRaw('UPPER(TRIM(invoice_no::text)) = UPPER(TRIM(?::text))', [invoiceNo])
       .andWhereRaw('CAST(invoice_date AS DATE) = CAST(? AS DATE)', [invoiceDate])
       .andWhereRaw('UPPER(TRIM(loc_code::text)) = UPPER(TRIM(?))', [invoiceLoc])
       .first();
@@ -731,7 +763,7 @@ async function saveBranchBill(trx, { header, lines, company_code, userId, mrDate
     [savedHeader] = await trx('sss.sst_invoice_hdr').insert(billHdr).returning('*');
   }
   await trx('sss.sst_invoice_dtl')
-    .whereRaw('CAST(invoice_no AS INTEGER) = CAST(? AS INTEGER)', [invoiceNo])
+    .whereRaw('UPPER(TRIM(invoice_no::text)) = UPPER(TRIM(?::text))', [invoiceNo])
     .andWhereRaw('CAST(invoice_date AS DATE) = CAST(? AS DATE)', [invoiceDate])
     .andWhereRaw('UPPER(TRIM(invoice_loc::text)) = UPPER(TRIM(?))', [invoiceLoc])
     .del();
@@ -984,7 +1016,7 @@ async function saveReceipt(payload = {}, company_code = null, userId = null) {
       priorBill = await trx('sss.sst_mr_dtl')
         .where({ loc_code: loc, mr_no: existing.mr_no })
         .andWhereRaw('CAST(mr_date AS DATE) = CAST(? AS DATE)', [existing.mr_date])
-        .whereRaw('COALESCE(invoice_no, 0) <> 0')
+        .whereRaw("TRIM(COALESCE(invoice_no::text, '')) <> '' AND TRIM(invoice_no::text) <> '0'")
         .first();
     }
 
@@ -1054,7 +1086,7 @@ async function saveReceipt(payload = {}, company_code = null, userId = null) {
         mr_no: saved.mr_no,
         mr_date: saved.mr_date,
         sr_no: i + 1,
-        invoice_no: n(d.invoice_no) || 0,
+        invoice_no: String(d.invoice_no ?? '').trim() || '0',
         invoice_date: toDate(d.invoice_date),
         invoice_loc: d.invoice_loc || loc,
         docket_no: d.docket_no || null,
@@ -1088,7 +1120,7 @@ async function saveReceipt(payload = {}, company_code = null, userId = null) {
         mr_no: saved.mr_no,
         mr_date: saved.mr_date,
         sr_no: i + 1,
-        invoice_no: n(b.invoice_no) || 0,
+        invoice_no: String(b.invoice_no ?? '').trim() || '0',
         invoice_date: toDate(b.invoice_date),
         invoice_loc: b.invoice_loc,
         bill_amt: n(b.taxable),
@@ -1130,7 +1162,10 @@ async function deleteReceipt(mrNo, mrDate, loc_code, tenantId) {
     const details = await trx('sss.sst_mr_dtl')
       .where({ loc_code: loc, mr_no: existing.mr_no })
       .andWhereRaw('CAST(mr_date AS DATE) = CAST(? AS DATE)', [existing.mr_date]);
-    const bill = details.find((d) => n(d.invoice_no));
+    const bill = details.find((d) => {
+      const no = String(d.invoice_no ?? '').trim();
+      return no && no !== '0';
+    });
     await removeMrAdjustments(trx, existing);
     await trx('sss.sst_mr_dtl')
       .where({ loc_code: loc, mr_no: existing.mr_no })
@@ -1138,18 +1173,18 @@ async function deleteReceipt(mrNo, mrDate, loc_code, tenantId) {
       .del();
     if (bill && (Number(existing.mr_reason) === 1 || Number(existing.mr_reason) === 2)) {
       const stillUsed = await trx('sss.sst_mr_dtl')
-        .whereRaw('CAST(invoice_no AS INTEGER) = CAST(? AS INTEGER)', [bill.invoice_no])
+        .whereRaw('UPPER(TRIM(invoice_no::text)) = UPPER(TRIM(?::text))', [bill.invoice_no])
         .andWhereRaw('CAST(invoice_date AS DATE) = CAST(? AS DATE)', [bill.invoice_date])
         .andWhereRaw('UPPER(TRIM(invoice_loc::text)) = UPPER(TRIM(?))', [bill.invoice_loc || BILL_LOC])
         .first();
       const inv = await trx('sss.sst_invoice_hdr')
-        .whereRaw('CAST(invoice_no AS INTEGER) = CAST(? AS INTEGER)', [bill.invoice_no])
+        .whereRaw('UPPER(TRIM(invoice_no::text)) = UPPER(TRIM(?::text))', [bill.invoice_no])
         .andWhereRaw('CAST(invoice_date AS DATE) = CAST(? AS DATE)', [bill.invoice_date])
         .andWhereRaw('UPPER(TRIM(loc_code::text)) = UPPER(TRIM(?))', [bill.invoice_loc || BILL_LOC])
         .first();
       if (!stillUsed && inv && !inv.inv_sub_date) {
         await trx('sss.sst_invoice_dtl')
-          .whereRaw('CAST(invoice_no AS INTEGER) = CAST(? AS INTEGER)', [bill.invoice_no])
+          .whereRaw('UPPER(TRIM(invoice_no::text)) = UPPER(TRIM(?::text))', [bill.invoice_no])
           .andWhereRaw('CAST(invoice_date AS DATE) = CAST(? AS DATE)', [bill.invoice_date])
           .andWhereRaw('UPPER(TRIM(invoice_loc::text)) = UPPER(TRIM(?))', [bill.invoice_loc || BILL_LOC])
           .del();
@@ -1165,6 +1200,55 @@ async function deleteReceipt(mrNo, mrDate, loc_code, tenantId) {
   }
 }
 
+async function getAllReceipts(tenantId) {
+  const query = db('sss.sst_mr_hdr as h')
+    .select(
+      'h.record_id',
+      'h.loc_code',
+      'h.mr_no',
+      'h.mr_date',
+      'h.bp_code',
+      'h.bp_name',
+      'h.pay_mode',
+      'h.chq_utr_no',
+      'h.chq_utr_date',
+      'h.issuing_bank',
+      'h.receiver_bank',
+      'h.mr_reason',
+      'h.received_amt',
+      'h.tds_amt',
+      'h.tds_rate',
+      'h.deduction_amt',
+      'h.bill_amt',
+      'h.remarks',
+    )
+    .select(db.raw(`(
+      SELECT COALESCE(SUM(COALESCE(d.bill_amt, 0)), 0)
+      FROM sss.sst_mr_dtl d
+      WHERE UPPER(TRIM(d.mr_no::text)) = UPPER(TRIM(h.mr_no::text))
+        AND CAST(d.mr_date AS DATE) = CAST(h.mr_date AS DATE)
+        AND UPPER(TRIM(COALESCE(d.loc_code, '')::text)) = UPPER(TRIM(h.loc_code::text))
+    ) AS line_taxable`))
+    .select(db.raw(`(
+      SELECT COALESCE(SUM(COALESCE(d.sgst_amt, 0) + COALESCE(d.cgst_amt, 0) + COALESCE(d.igst_amt, 0)), 0)
+      FROM sss.sst_mr_dtl d
+      WHERE UPPER(TRIM(d.mr_no::text)) = UPPER(TRIM(h.mr_no::text))
+        AND CAST(d.mr_date AS DATE) = CAST(h.mr_date AS DATE)
+        AND UPPER(TRIM(COALESCE(d.loc_code, '')::text)) = UPPER(TRIM(h.loc_code::text))
+    ) AS line_gst`))
+    .select(db.raw(`(
+      SELECT COALESCE(SUM(COALESCE(d.adj_amt, 0)), 0)
+      FROM sss.sst_bill_adj_dtl d
+      WHERE UPPER(TRIM(d.mr_no::text)) = UPPER(TRIM(h.mr_no::text))
+        AND CAST(d.mr_date AS DATE) = CAST(h.mr_date AS DATE)
+        AND UPPER(TRIM(COALESCE(d.mr_loc, '')::text)) = UPPER(TRIM(h.loc_code::text))
+    ) AS adjusted_amt`));
+  applyTenant(query, 'h.tenant_id', tenantId);
+  return query
+    .orderBy('h.mr_date', 'desc')
+    .orderByRaw(`COALESCE(NULLIF(RIGHT(REGEXP_REPLACE(TRIM(h.mr_no::text), '[^0-9]', '', 'g'), 6), '')::INTEGER, 0) DESC`);
+}
+
 module.exports = {
   listBanks,
   getPendingCustomers,
@@ -1172,4 +1256,5 @@ module.exports = {
   getByNumber,
   saveReceipt,
   deleteReceipt,
+  getAllReceipts,
 };

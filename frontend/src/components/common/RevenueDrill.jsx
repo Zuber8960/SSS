@@ -3,8 +3,9 @@ import { Dialog, DialogContent, IconButton, CircularProgress } from "@mui/materi
 import CloseIcon from "@mui/icons-material/Close";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import { fetchCollectionBills, fetchCollectionReceipts, fetchEwbBills, fetchHireVouchers, fetchOutstandingBills, fetchRevenueBoard, fetchRevenueDockets } from "../../utils/dashboard";
+import { docketLocations } from "../../utils/tbbLocations";
 
-const money = (n) => `₹${Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
+const money = (n) => Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 0 });
 
 const showDate = (iso) => {
   const text = String(iso || "").slice(0, 10);
@@ -260,7 +261,7 @@ export function CollectionBoard({ board, onSlice }) {
 }
 
 const downloadDockets = (title, rows) => {
-  const headers = ["Sr No", "Docket", "Date", "Pay type", "From", "To", "Consignor", "Consignee", "Amount", "Billing", "Invoice", "Invoice date"];
+  const headers = ["Sr No", "Docket", "Date", "Pay type", "From", "To", "Locations", "Consignor", "Consignee", "Amount", "Billing", "Invoice", "Invoice date"];
   const body = rows.map((row, index) => [
     index + 1,
     row.docket_no || "",
@@ -268,6 +269,7 @@ const downloadDockets = (title, rows) => {
     PAY_LABEL[row.pay] || row.pay || "",
     `${row.docket_loc || ""}${row.docket_pickup_town ? ` · ${row.docket_pickup_town}` : ""}`,
     `${row.docket_to_loc || ""}${row.docket_dly_town ? ` · ${row.docket_dly_town}` : ""}`,
+    docketLocations(row.docket_loc, row.docket_to_loc, row.pay),
     row.cnor_name || "",
     row.cnee_name || "",
     money(row.amt),
@@ -383,6 +385,7 @@ export default function RevenueDrill({ open, onClose, start = null }) {
                             <th>Pay type</th>
                             <th>From</th>
                             <th>To</th>
+                            <th>Locations</th>
                             <th>Consignor</th>
                             <th>Consignee</th>
                             <th>Amount</th>
@@ -393,7 +396,7 @@ export default function RevenueDrill({ open, onClose, start = null }) {
                         </thead>
                         <tbody>
                           {rows.length === 0 && (
-                            <tr><td colSpan={12} className="ordEmpty">No dockets in this slice</td></tr>
+                            <tr><td colSpan={13} className="ordEmpty">No dockets in this slice</td></tr>
                           )}
                           {rows.map((row, index) => (
                             <tr key={row.docket_no}>
@@ -403,6 +406,7 @@ export default function RevenueDrill({ open, onClose, start = null }) {
                               <td>{PAY_LABEL[row.pay] || row.pay}</td>
                               <td>{row.docket_loc}{row.docket_pickup_town ? ` · ${row.docket_pickup_town}` : ""}</td>
                               <td>{row.docket_to_loc}{row.docket_dly_town ? ` · ${row.docket_dly_town}` : ""}</td>
+                              <td>{docketLocations(row.docket_loc, row.docket_to_loc, row.pay)}</td>
                               <td>{row.cnor_name}</td>
                               <td>{row.cnee_name}</td>
                               <td>{money(row.amt)}</td>
@@ -543,12 +547,20 @@ export function CollectionDrill({ open, onClose, start = null }) {
 }
 
 const OUTSTANDING_COLS = [
-  ["d30", "0–30 days"],
-  ["d60", "31–60 days"],
-  ["d90", "61–90 days"],
-  ["over", "Above 90 days"],
-  ["total", "Total"],
+  ["d30", "0–30 days", "os-d30"],
+  ["d60", "31–60 days", "os-d60"],
+  ["d90", "61–90 days", "os-d90"],
+  ["over", "Above 90 days", "os-over"],
+  ["total", "Total", ""],
 ];
+
+const ageTone = (age) => {
+  const days = Number(age) || 0;
+  if (days <= 30) return "os-d30";
+  if (days <= 60) return "os-d60";
+  if (days <= 90) return "os-d90";
+  return "os-over";
+};
 
 const outstandingSliceLabel = Object.fromEntries(OUTSTANDING_COLS);
 
@@ -559,15 +571,15 @@ export function OutstandingBoard({ board, onSlice }) {
       <thead>
         <tr>
           <th>Period</th>
-          {OUTSTANDING_COLS.map(([key, label]) => <th key={key}>{label}</th>)}
+          {OUTSTANDING_COLS.map(([key, label, tone]) => <th key={key} className={tone || undefined}>{label}</th>)}
         </tr>
       </thead>
       <tbody>
         {periods.map((period) => (
           <tr key={period.key}>
             <td>{period.label}</td>
-            {OUTSTANDING_COLS.map(([key]) => (
-              <td key={key} className={key === "total" ? "ordMgmt__sum" : undefined}>
+            {OUTSTANDING_COLS.map(([key, , tone]) => (
+              <td key={key} className={key === "total" ? "ordMgmt__sum" : (tone || undefined)}>
                 <Fig value={period[key]} onClick={() => onSlice(period.key, key)} />
               </td>
             ))}
@@ -632,7 +644,7 @@ export function OutstandingDrill({ open, onClose, start = null }) {
                   <tbody>
                     {rows.length === 0 && <tr><td colSpan={9} className="ordEmpty">No outstanding bills in this slice</td></tr>}
                     {rows.map((row, index) => (
-                      <tr key={`${row.invoice_no}-${row.invoice_date}-${row.loc_code}`}>
+                      <tr key={`${row.invoice_no}-${row.invoice_date}-${row.loc_code}`} className={ageTone(row.age)}>
                         <td>{index + 1}</td>
                         <td>{row.invoice_no}</td>
                         <td>{showDate(row.invoice_date)}</td>

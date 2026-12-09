@@ -203,6 +203,8 @@ export function FormField({
   onKeyDown,
   onBlur,
   required = false,
+  autoFocus = false,
+  maxLength,
 }) {
   const handleChange = (fieldName, value) => setForm({ ...form, [fieldName]: value });
 
@@ -231,6 +233,8 @@ export function FormField({
       required={required}
       onKeyDown={onKeyDown}
       onBlur={onBlur}
+      autoFocus={autoFocus}
+      maxLength={maxLength}
     />
   );
 }
@@ -254,6 +258,8 @@ export function MuiField({
   onBlur,
   onKeyDown,
   slotProps,
+  autoFocus = false,
+  maxLength,
 }) {
   const [editingDate, setEditingDate] = useState(false);
   const isDateField = type === "date";
@@ -285,6 +291,12 @@ export function MuiField({
       fullWidth={fullWidth}
       disabled={disabled}
       required={required}
+      autoFocus={autoFocus}
+      slotProps={{
+        ...slotProps,
+        inputLabel: isDateField ? { shrink: true } : slotProps?.inputLabel,
+        htmlInput: { ...(slotProps?.htmlInput || {}), ...(maxLength ? { maxLength } : {}) },
+      }}
       type={displayType}
       value={displayValue}
       onChange={handleChange}
@@ -292,10 +304,6 @@ export function MuiField({
       onBlur={handleBlur}
       onKeyDown={onKeyDown}
       sx={{ ...muiFieldSx, ...sx }}
-      slotProps={{
-        inputLabel: isDateField ? { shrink: true } : undefined,
-        ...slotProps,
-      }}
     />
   );
 }
@@ -386,6 +394,12 @@ export function DataTable({
   onFilteredRowsChange,
   footer,
   selectedRowColor,
+  // Fill the parent and let MUI move the rows with the scrollbar.
+  // The in-flow render-zone override keeps rows from following that scroll.
+  fillHeight = false,
+  // Draw every row in normal flow inside the filled grid. Virtual placement
+  // stops a few rows short of the end, so the last bills never come into view.
+  flowRows = false,
 }) {
   const apiRef = useGridApiRef();
   // Normalise the controlled selection prop to the v9 model shape. Memoised so the
@@ -520,7 +534,10 @@ export function DataTable({
   }, [rows.length, pageSize]);
   // Community grid never shows more than 100 rows at once. Keep virtualization
   // off so the first data row is not painted under the sticky header.
-  const disableVirtual = true;
+  // A filled report turns it back on: MUI places rows with a transform, and
+  // forcing that transform off leaves the scrollbar moving an empty area.
+  // flowRows keeps the filled height but paints every row in normal flow.
+  const disableVirtual = flowRows || !fillHeight;
   const pageCount = Math.max(1, Math.ceil(Math.max(rows.length, 1) / Math.max(paginationModel.pageSize, 1)));
   const currentPage = Math.min(paginationModel.page, pageCount - 1) + 1;
   const goPage = (nextPage) => {
@@ -797,7 +814,7 @@ export function DataTable({
     ? Object.entries(rowColors)
         .map(([status, color]) => {
           const cls = `.dgt-row-${String(status).toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
-          return `${cls}, ${cls}:nth-of-type(even), ${cls}:hover { background-color: ${color} !important; }`;
+          return `${cls}, ${cls}:nth-of-type(even), ${cls}:hover, .MuiDataGrid-root ${cls} .MuiDataGrid-cell--pinnedLeft, .MuiDataGrid-root ${cls} .MuiDataGrid-cell--pinnedRight, .MuiDataGrid-root ${cls}:hover .MuiDataGrid-cell--pinnedLeft, .MuiDataGrid-root ${cls}:hover .MuiDataGrid-cell--pinnedRight { background-color: ${color} !important; }`;
         })
         .join("\n")
     : "";
@@ -828,12 +845,16 @@ export function DataTable({
       marginTop: "0 !important",
       paddingTop: "0 !important",
     },
-    "& .MuiDataGrid-virtualScrollerRenderZone": {
-      position: "relative !important",
-      top: "0 !important",
-      transform: "none !important",
-    },
-    ...(resolvedAutoHeight ? {} : { height: resolvedHeight ?? 320 }),
+    ...(fillHeight && !flowRows
+      ? {}
+      : {
+          "& .MuiDataGrid-virtualScrollerRenderZone": {
+            position: "relative !important",
+            top: "0 !important",
+            transform: "none !important",
+          },
+        }),
+    ...(resolvedAutoHeight ? {} : { height: fillHeight ? "100%" : (resolvedHeight ?? 320) }),
     // A fixed-height grid stays the width of the screen so its vertical
     // scrollbar remains on the right while the columns scroll sideways.
     // max-content is only for a horizontal-only table, where there is no
@@ -1011,7 +1032,9 @@ export function DataTable({
     + (checkboxSelection ? 50 : 0);
 
   return (
-    <div style={{ width: "100%", marginBottom: dense ? 8 : 24 }}>
+    <div style={fillHeight
+      ? { width: "100%", height: "100%", minHeight: 0, display: "flex", flexDirection: "column" }
+      : { width: "100%", marginBottom: dense ? 8 : 24 }}>
       {showPager && (
         <div
           style={{
@@ -1055,7 +1078,7 @@ export function DataTable({
           </Tooltip>
         </div>
       )}
-      <div style={{ display: "flex", width: "100%", height: unpaged ? viewportHeight : undefined, alignItems: "stretch" }}>
+      <div style={{ display: "flex", width: "100%", height: unpaged ? viewportHeight : undefined, flex: fillHeight ? "1 1 auto" : undefined, minHeight: fillHeight ? 0 : undefined, alignItems: "stretch" }}>
       {unpaged && (
         <div style={{ width: 16, flex: "0 0 16px", height: "100%", display: "flex", flexDirection: "column" }}>
           <div style={{ height: HEADER_HEIGHT, flex: `0 0 ${HEADER_HEIGHT}px` }} />
@@ -1080,12 +1103,13 @@ export function DataTable({
       className={unpaged ? "dataTableWrapper dataTableUnpaged" : "dataTableWrapper"}
       style={{
         width: unpaged ? undefined : "100%",
-        flex: unpaged ? 1 : undefined,
+        flex: unpaged || fillHeight ? 1 : undefined,
         maxWidth: "100%",
         minWidth: 0,
-        height: unpaged ? "100%" : undefined,
-        overflowX: unpaged ? "hidden" : (scroll?.horizontal ? "auto" : "hidden"),
-        overflowY: unpaged ? "hidden" : "auto",
+        height: unpaged || fillHeight ? "100%" : undefined,
+        minHeight: fillHeight ? 0 : undefined,
+        overflowX: unpaged || fillHeight ? "hidden" : (scroll?.horizontal ? "auto" : "hidden"),
+        overflowY: unpaged || fillHeight ? "hidden" : "auto",
       }}
     >
       {hasRowColors && <style>{rowColorCss}</style>}

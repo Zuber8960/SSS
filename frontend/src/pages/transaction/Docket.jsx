@@ -627,13 +627,29 @@ export default function DocketPage() {
     loadTowns();
   }, [form.docket_to_loc]);
 
-  // Pay Location dropdown - only shows From/To locations selected by user
+  // Pay Location shows origin, destination, and GGRN. Skip GGRN when it is already one of those two.
   const payLocOptions = useMemo(() => {
-    const opts = [];
-    if (form.docket_loc) opts.push({ label: form.docket_loc, value: form.docket_loc });
-    if (form.docket_to_loc && form.docket_to_loc !== form.docket_loc) opts.push({ label: form.docket_to_loc, value: form.docket_to_loc });
-    return opts;
-  }, [form.docket_loc, form.docket_to_loc]);
+    const codeOf = (value) => String(value || "").split(" - ")[0].trim().toUpperCase();
+    const optionFor = (code) => {
+      const key = codeOf(code);
+      if (!key) return null;
+      const loc = locations.find((item) => codeOf(item.loc_code) === key);
+      const value = loc?.loc_code || key;
+      return { label: loc?.loc_name ? `${value} - ${loc.loc_name}` : value, value };
+    };
+    const from = codeOf(form.docket_loc);
+    const to = codeOf(form.docket_to_loc);
+    const codes = [];
+    const add = (code) => {
+      const key = codeOf(code);
+      if (key && !codes.includes(key)) codes.push(key);
+    };
+    add(form.docket_loc);
+    add(form.docket_to_loc);
+    if (from !== "GGRN" && to !== "GGRN") add("GGRN");
+    if (form.pay_loc) add(form.pay_loc);
+    return codes.map(optionFor).filter(Boolean);
+  }, [form.docket_loc, form.docket_to_loc, form.pay_loc, locations]);
 
   // Load locations, material groups, and company on mount
   useEffect(() => {

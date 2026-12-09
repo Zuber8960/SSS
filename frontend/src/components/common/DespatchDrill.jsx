@@ -3,6 +3,7 @@ import { Dialog, DialogContent, IconButton, CircularProgress } from "@mui/materi
 import CloseIcon from "@mui/icons-material/Close";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import { fetchDespatchBoard, fetchDespatchDockets } from "../../utils/dashboard";
+import { docketLocations } from "../../utils/tbbLocations";
 
 const fmt = (n) => Number(n || 0).toLocaleString("en-IN");
 
@@ -82,7 +83,7 @@ const matchesDespatchRow = (row, slice) => {
 };
 
 const downloadDespatchExcel = (title, rows) => {
-  const headers = ["Sr No", "Docket", "Scheduled date", "Arrival date", "Despatch date", "Lane", "From", "To", "Consignor", "Consignee", "Pkgs", "Weight", "Despatch"];
+  const headers = ["Sr No", "Docket", "Scheduled date", "Arrival date", "Despatch date", "Lane", "From", "To", "Locations", "Consignor", "Consignee", "Pkgs", "Weight", "Despatch"];
   const body = rows.map((row, index) => [
     index + 1,
     row.docket_no || "",
@@ -92,6 +93,7 @@ const downloadDespatchExcel = (title, rows) => {
     row.lane || "",
     `${row.docket_loc || ""}${row.docket_pickup_town ? ` · ${row.docket_pickup_town}` : ""}`,
     `${row.docket_to_loc || ""}${row.docket_dly_town ? ` · ${row.docket_dly_town}` : ""}`,
+    docketLocations(row.docket_loc, row.docket_to_loc, row.docket_pay_type),
     row.cnor_name || "",
     row.cnee_name || "",
     `${row.desp_pkgs ?? 0}/${row.docket_tot_pkgs ?? 0}`,
@@ -416,6 +418,7 @@ export default function DespatchDrill({ open, onClose, start = null }) {
                         <th>Lane</th>
                         <th>From</th>
                         <th>To</th>
+                        <th>Locations</th>
                         <th>Consignor</th>
                         <th>Consignee</th>
                         <th>Pkgs</th>
@@ -425,7 +428,7 @@ export default function DespatchDrill({ open, onClose, start = null }) {
                     </thead>
                     <tbody>
                       {shown.length === 0 && (
-                        <tr><td colSpan={13} className="ordEmpty">No dockets in this slice</td></tr>
+                        <tr><td colSpan={14} className="ordEmpty">No dockets in this slice</td></tr>
                       )}
                       {shown.map((row, index) => (
                         <tr key={`${row.docket_no}-${row.docket_date}`}>
@@ -437,6 +440,7 @@ export default function DespatchDrill({ open, onClose, start = null }) {
                           <td>{row.lane}</td>
                           <td>{row.docket_loc}{row.docket_pickup_town ? ` · ${row.docket_pickup_town}` : ""}</td>
                           <td>{row.docket_to_loc}{row.docket_dly_town ? ` · ${row.docket_dly_town}` : ""}</td>
+                          <td>{docketLocations(row.docket_loc, row.docket_to_loc, row.docket_pay_type)}</td>
                           <td>{row.cnor_name || ""}</td>
                           <td>{row.cnee_name || ""}</td>
                           <td>{row.desp_pkgs ?? 0}/{row.docket_tot_pkgs ?? 0}</td>

@@ -1178,6 +1178,18 @@
 .ordMgmt--cust thead th.is-sub { background: #a5b4fc; }
 .ordMgmt--cust thead th.is-receipt { background: #67e8f9; }
 .ordMgmt--cust thead th.is-os { background: #fcd34d; }
+.ordMgmt thead th.os-d30,
+.ordMgmt :is(tbody, tfoot) td.os-d30,
+.ordList tr.os-d30 td { background: #fef9c3; color: #854d0e; }
+.ordMgmt thead th.os-d60,
+.ordMgmt :is(tbody, tfoot) td.os-d60,
+.ordList tr.os-d60 td { background: #ffedd5; color: #9a3412; }
+.ordMgmt thead th.os-d90,
+.ordMgmt :is(tbody, tfoot) td.os-d90,
+.ordList tr.os-d90 td { background: #fce7f3; color: #9d174d; }
+.ordMgmt thead th.os-over,
+.ordMgmt :is(tbody, tfoot) td.os-over,
+.ordList tr.os-over td { background: #fecaca; color: #991b1b; }
 .ordMgmt--cust tbody td {
   padding: 5px 10px;
   line-height: 1.4;

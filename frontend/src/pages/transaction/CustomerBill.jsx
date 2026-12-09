@@ -8,7 +8,7 @@ import useLoading from "../../components/common/UseLoading";
 import LoadingOverlay from "../../components/common/LoadingOverlay";
 import { SaveIcon, PrintIcon, AddIcon, DeleteIcon, EditIcon, CancelIcon, RefreshIcon, ExportIcon } from "../../components/common/icons";
 import { fetchAllBusinessPartners } from "../../utils/businessPartner";
-import { fetchDocketsForBilling, fetchCharges, fetchChargesBulk, fetchDocketRatesBulk, fetchChargeMaster, fetchDocketByDocketNo } from "../../utils/docket";
+import { fetchDocketsForBilling, fetchCharges, fetchChargesBulk, fetchDocketRatesBulk, fetchChargeMaster, fetchDocketByDocketNo, fetchDocketInvoiceNos } from "../../utils/docket";
 import { fetchDeliveryNotes, fetchDeliveryNoteByDocketNo } from "../../utils/deliveryNote";
 import { fetchAllLocations } from "../../utils/locationMaster";
 import { saveInvoice, updateInvoice, deleteInvoice, cancelInvoice, fetchBilledDocketNos, fetchInvoiceByKeys, fetchInvoiceByNumber } from "../../utils/customerBill";
@@ -141,6 +141,7 @@ const billingColumns = [
 const BILL_EXPORT_COLUMNS = [
   { key: "sr_no", label: "Sr No" },
   { key: "docket_no", label: "Docket" },
+  { key: "docket_invoice_no", label: "Invoice No" },
   { key: "docket_date", label: "Date" },
   { key: "origin", label: "Origin" },
   { key: "destination", label: "Destination" },
@@ -177,6 +178,23 @@ const excelCell = (value, styleId, type) =>
   `<Cell ss:StyleID="${styleId}"><Data ss:Type="${type}">${type === "Number" ? value : xmlEscape(value)}</Data></Cell>`;
 
 const excelFileName = (name) => String(name || "export").replace(/[^\w.-]+/g, "_");
+
+const withDocketInvoiceNos = async (rows) => {
+  const list = await fetchDocketInvoiceNos(rows.map((row) => row.docket_no));
+  const byNo = {};
+  (Array.isArray(list) ? list : []).forEach((row) => {
+    const key = String(row.docket_no || "").trim().toUpperCase();
+    const text = String(row.inv_no || "").trim();
+    if (!key || !text) return;
+    if (!byNo[key]) byNo[key] = [];
+    if (byNo[key].some((no) => no.toUpperCase() === text.toUpperCase())) return;
+    byNo[key].push(text);
+  });
+  return rows.map((row) => ({
+    ...row,
+    docket_invoice_no: (byNo[String(row.docket_no || "").trim().toUpperCase()] || []).join(", "),
+  }));
+};
 
 const downloadExcelSheet = ({ sheetName, filename, info = [], columns, rows }) => {
   const headerXml = info
@@ -472,12 +490,23 @@ const partyRecord = (docket, partners, side) => {
   };
 };
 
+const tbbPayType = (docket) => String(docket?.docket_pay_type || docket?.pay_type || "").trim().toUpperCase();
+
 const tbbSameLoc = (docket) => {
-  const pay = String(docket?.docket_pay_type || docket?.pay_type || "").trim().toUpperCase();
+  const pay = tbbPayType(docket);
   if (pay && pay !== "TBB") return false;
   const from = locHead(docket?.docket_loc || docket?.booking_branch);
   const to = locHead(docket?.docket_to_loc || docket?.delivery_branch);
   return Boolean(from) && from === to;
+};
+
+const tbbBilledAtDestination = (docket) => {
+  const pay = tbbPayType(docket);
+  if (pay && pay !== "TBB") return false;
+  const from = locHead(docket?.docket_loc || docket?.booking_branch);
+  const to = locHead(docket?.docket_to_loc || docket?.delivery_branch);
+  const payLoc = locHead(docket?.docket_pay_loc || docket?.pay_loc);
+  return Boolean(from) && Boolean(to) && Boolean(payLoc) && from !== to && payLoc === to;
 };
 
 const tbbBillingParty = (docket, partners) => {
@@ -493,6 +522,7 @@ const tbbBillingParty = (docket, partners) => {
   }
   const cnor = partyRecord(docket, partners, "cnor");
   const cnee = partyRecord(docket, partners, "cnee");
+  if (tbbBilledAtDestination(docket)) return cnee;
   if (tbbSameLoc(docket) && cnee.cmf && !cnor.cmf) return cnee;
   return cnor;
 };
@@ -2536,15 +2566,25 @@ export default function CustomerBill() {
     return { header, details };
   };
 
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
     if (!editingInvoice) {
       showError("Load a saved bill with Edit before exporting");
       return;
     }
-    const rows = sortBillLines(selectedRows.filter((row) => isDocketOnEditingInvoice(row.docket_no) || row._fromInvoice));
-    if (!rows.length) {
+    const source = sortBillLines(selectedRows.filter((row) => isDocketOnEditingInvoice(row.docket_no) || row._fromInvoice));
+    if (!source.length) {
       showError("This bill has no dockets to export");
       return;
+    }
+    let rows = source;
+    try {
+      showLoading();
+      rows = await withDocketInvoiceNos(source);
+    } catch (err) {
+      showError(err.message || "Could not load invoice numbers");
+      return;
+    } finally {
+      hideLoading();
     }
     const customerCode = String(selectedCustomer?.bp_grp_code ?? selectedCustomer?.bp_code ?? "").trim();
     const customerName = String(selectedCustomer?.bp_name || "").trim();
@@ -2620,14 +2660,24 @@ ${remarkXml}
     URL.revokeObjectURL(url);
   };
 
-  const handleExportBillingGrid = () => {
+  const handleExportBillingGrid = async () => {
     const source = editingInvoice
       ? billingRows.filter((row) => isDocketOnEditingInvoice(row.docket_no) || row._fromInvoice)
       : billingRows;
-    const rows = sortBillLines(source);
-    if (!rows.length) {
+    const sorted = sortBillLines(source);
+    if (!sorted.length) {
       showError("No dockets in the billing grid to export");
       return;
+    }
+    let rows = sorted;
+    try {
+      showLoading();
+      rows = await withDocketInvoiceNos(sorted);
+    } catch (err) {
+      showError(err.message || "Could not load invoice numbers");
+      return;
+    } finally {
+      hideLoading();
     }
     const customerCode = String(selectedCustomer?.bp_grp_code ?? selectedCustomer?.bp_code ?? "").trim();
     const customerName = String(selectedCustomer?.bp_name || "").trim();

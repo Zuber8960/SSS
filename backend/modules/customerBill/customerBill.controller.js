@@ -14,6 +14,12 @@ const normalizeNumber = (value) => {
   return isNaN(n) ? 0 : n;
 };
 
+const normalizeInvoiceNo = (value) => {
+  const text = String(value ?? '').trim();
+  if (!text || text === '0' || text.toUpperCase() === 'AUTO') return '';
+  return text;
+};
+
 const normalizeGstin = (value) => {
   const v = String(value ?? "").replace(/\s/g, "").trim();
   return v || null;
@@ -27,7 +33,7 @@ const sanitizeHeader = (payload = {}) => ({
   bp_code: normalizeNumber(payload.bp_code),
   bp_name: payload.bp_name ?? null,
   invoice_type: payload.invoice_type ?? 'R',
-  invoice_no: normalizeNumber(payload.invoice_no),
+  invoice_no: normalizeInvoiceNo(payload.invoice_no),
   invoice_date: normalizeDate(payload.invoice_date),
   write_off_flag: payload.write_off_flag ?? null,
   write_off_date: normalizeDate(payload.write_off_date),
@@ -85,7 +91,7 @@ const sortBillDetails = (details) =>
 const findInvoiceHeader = (qb, invoiceNo, invoiceDate, invoiceLoc, company_code = null) => {
   const query = qb('sss.sst_invoice_hdr')
     .where({ loc_code: invoiceLoc })
-    .andWhereRaw('CAST(invoice_no AS INTEGER) = CAST(? AS INTEGER)', [invoiceNo])
+    .andWhereRaw('UPPER(TRIM(invoice_no::text)) = UPPER(TRIM(?::text))', [invoiceNo])
     .andWhereRaw('CAST(invoice_date AS DATE) = CAST(? AS DATE)', [invoiceDate]);
   if (company_code) applyInvoiceTenant(query, company_code);
   return query.first();
@@ -104,7 +110,7 @@ const sanitizeDetail = (payload = {}) => {
     company_code: payload.company_code ?? null,
     division_code: payload.division_code ?? null,
     invoice_loc: payload.invoice_loc ?? payload.loc_code ?? null,
-    invoice_no: normalizeNumber(payload.invoice_no),
+    invoice_no: normalizeInvoiceNo(payload.invoice_no),
     invoice_date: normalizeDate(payload.invoice_date),
     invoice_type: payload.invoice_type ?? payload.billing_type ?? null,
     inv_sr_no: normalizeNumber(payload.inv_sr_no),
@@ -156,7 +162,7 @@ async function getNextInvoiceNo(loc_code, trx = db) {
     throw new Error("Billing branch is required to generate bill number");
   }
   const result = await trx.raw(
-    `SELECT COALESCE(MAX(CAST(invoice_no AS INTEGER)), 0) + 1 AS next_no
+    `SELECT COALESCE(MAX(CASE WHEN TRIM(invoice_no::text) ~ '^[0-9]+$' THEN TRIM(invoice_no::text)::integer END), 0) + 1 AS next_no
      FROM sss.sst_invoice_hdr
      WHERE UPPER(TRIM(loc_code::text)) = UPPER(TRIM(?))`,
     [loc]
@@ -167,28 +173,38 @@ async function getNextInvoiceNo(loc_code, trx = db) {
 /* ================= GET ================= */
 
 async function getAllInvoices(filters = {}) {
-  const query = db('sss.sst_invoice_hdr').select('*');
+  const query = db('sss.sst_invoice_hdr as h')
+    .select('h.*')
+    .select(db.raw(`(
+      SELECT to_char(MAX(CAST(d.adj_date AS DATE)), 'YYYY-MM-DD')
+      FROM sss.sst_bill_adj_dtl d
+      WHERE COALESCE(d.adj_amt, 0) > 0
+        AND UPPER(TRIM(d.invoice_no::text)) = UPPER(TRIM(h.invoice_no::text))
+        AND CAST(d.invoice_date AS DATE) = CAST(h.invoice_date AS DATE)
+        AND UPPER(TRIM(COALESCE(d.invoice_loc, '')::text)) = UPPER(TRIM(h.loc_code::text))
+    ) AS adjusted_on`));
 
   // Tenant scoping: legacy rows were saved with company_code/tenant_id NULL
   // (sanitizeHeader used to drop them), so NULL rows must stay visible or the
   // report comes back empty for older invoices.
-  if (filters.company_code) applyInvoiceTenant(query, filters.company_code);
-  if (filters.division_code) query.andWhere({ division_code: filters.division_code });
-  if (filters.loc_code) query.andWhere({ loc_code: filters.loc_code });
-  if (filters.invoice_no) query.andWhere({ invoice_no: filters.invoice_no });
-  if (filters.bp_code) query.andWhere({ bp_code: filters.bp_code });
-  if (filters.from_date) query.andWhere('invoice_date', '>=', filters.from_date);
-  if (filters.to_date) query.andWhere('invoice_date', '<=', filters.to_date);
+  if (filters.company_code) applyInvoiceTenant(query, filters.company_code, 'h');
+  if (filters.division_code) query.andWhere({ 'h.division_code': filters.division_code });
+  if (filters.loc_code) query.andWhere({ 'h.loc_code': filters.loc_code });
+  if (filters.invoice_no) query.andWhere({ 'h.invoice_no': filters.invoice_no });
+  if (filters.bp_code) query.andWhere({ 'h.bp_code': filters.bp_code });
+  if (filters.from_date) query.andWhere('h.invoice_date', '>=', filters.from_date);
+  if (filters.to_date) query.andWhere('h.invoice_date', '<=', filters.to_date);
 
   return query
-    .orderByRaw('CAST(invoice_no AS INTEGER) ASC')
-    .orderBy('invoice_date', 'desc');
+    .orderByRaw(`CASE WHEN TRIM(h.invoice_no::text) ~ '^[0-9]+$' THEN TRIM(h.invoice_no::text)::integer ELSE 2147483647 END ASC`)
+    .orderByRaw('h.invoice_no::text ASC')
+    .orderBy('h.invoice_date', 'desc');
 }
 
 async function getBilledDocketNos(company_code = null) {
   const query = db('sss.sst_invoice_dtl as d')
     .innerJoin('sss.sst_invoice_hdr as h', function () {
-      this.on(db.raw('CAST(h.invoice_no AS INTEGER) = CAST(d.invoice_no AS INTEGER)'))
+      this.on(db.raw("UPPER(TRIM(h.invoice_no::text)) = UPPER(TRIM(d.invoice_no::text))"))
         .andOn(db.raw('CAST(h.invoice_date AS DATE) = CAST(d.invoice_date AS DATE)'))
         .andOn(db.raw("UPPER(TRIM(h.loc_code::text)) = UPPER(TRIM(d.invoice_loc::text))"));
     })
@@ -202,19 +218,21 @@ async function getBilledDocketNos(company_code = null) {
 }
 
 async function getInvoiceDetail(invoiceNo, invoiceDate, invoiceLoc, company_code = null) {
-  const no = parseInt(String(invoiceNo ?? '').trim(), 10);
+  const no = normalizeInvoiceNo(invoiceNo);
+  if (!no) return [];
   const query = db('sss.sst_invoice_dtl')
-    .where({ invoice_loc: invoiceLoc, invoice_no: no })
+    .where({ invoice_loc: invoiceLoc })
+    .whereRaw('UPPER(TRIM(invoice_no::text)) = UPPER(TRIM(?::text))', [no])
     .whereRaw('invoice_date = ?::date', [invoiceDate]);
   if (company_code) applyTenant(query, 'company_code', company_code);
   return query.orderBy('inv_sr_no', 'asc');
 }
 
 async function getInvoiceByNumber(invoiceNo, loc_code = null, company_code = null) {
-  const no = parseInt(String(invoiceNo ?? '').trim(), 10);
-  if (!Number.isFinite(no)) return null;
+  const no = normalizeInvoiceNo(invoiceNo);
+  if (!no) return null;
 
-  const query = db('sss.sst_invoice_hdr').where({ invoice_no: no });
+  const query = db('sss.sst_invoice_hdr').whereRaw('UPPER(TRIM(invoice_no::text)) = UPPER(TRIM(?::text))', [no]);
   if (loc_code) query.andWhere({ loc_code });
   if (company_code) applyInvoiceTenant(query, company_code);
 
@@ -232,7 +250,8 @@ async function getInvoiceByNumber(invoiceNo, loc_code = null, company_code = nul
 
 async function getFullInvoice(invoiceNo, invoiceDate, invoiceLoc, company_code = null) {
   const headerQuery = db('sss.sst_invoice_hdr')
-    .where({ loc_code: invoiceLoc, invoice_no: parseInt(String(invoiceNo ?? '').trim(), 10) })
+    .where({ loc_code: invoiceLoc })
+    .whereRaw('UPPER(TRIM(invoice_no::text)) = UPPER(TRIM(?::text))', [normalizeInvoiceNo(invoiceNo)])
     .whereRaw('invoice_date = ?::date', [invoiceDate]);
   if (company_code) applyInvoiceTenant(headerQuery, company_code);
 
@@ -254,8 +273,11 @@ async function saveInvoice(payload = {}, company_code = null) {
 
   try {
     // Next number is per loc_code, so GGRN/1 and LLDH/1 can both exist.
-    if (!header.invoice_no) {
+    const requestedNo = normalizeInvoiceNo(header.invoice_no);
+    if (!requestedNo) {
       headerWithNo.invoice_no = await getNextInvoiceNo(headerWithNo.loc_code, trx);
+    } else {
+      headerWithNo.invoice_no = requestedNo;
     }
 
     const existing = await findInvoiceHeader(
@@ -294,7 +316,7 @@ async function saveInvoice(payload = {}, company_code = null) {
       // Insert new header with auto-generated invoice_no
       const taken = await trx('sss.sst_invoice_hdr')
         .where({ loc_code: headerWithNo.loc_code })
-        .andWhereRaw('CAST(invoice_no AS INTEGER) = CAST(? AS INTEGER)', [headerWithNo.invoice_no])
+        .andWhereRaw('UPPER(TRIM(invoice_no::text)) = UPPER(TRIM(?::text))', [headerWithNo.invoice_no])
         .andWhereRaw('CAST(invoice_date AS DATE) = CAST(? AS DATE)', [headerWithNo.invoice_date])
         .first();
       if (taken) {
@@ -464,7 +486,7 @@ async function cancelInvoice(invoiceNo, invoiceDate, invoiceLoc, company_code = 
 
     const detailDelete = trx('sss.sst_invoice_dtl')
       .where({ invoice_loc: invoiceLoc })
-      .andWhereRaw('CAST(invoice_no AS INTEGER) = CAST(? AS INTEGER)', [invoiceNo])
+      .andWhereRaw('UPPER(TRIM(invoice_no::text)) = UPPER(TRIM(?::text))', [invoiceNo])
       .andWhereRaw('CAST(invoice_date AS DATE) = CAST(? AS DATE)', [invoiceDate]);
     if (company_code) applyTenant(detailDelete, 'company_code', company_code);
     await detailDelete.del();

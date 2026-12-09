@@ -1,4 +1,5 @@
 import { forwardRef, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
   Button, Chip, TextField,
 } from "@mui/material";
@@ -654,10 +655,14 @@ const applyNet = (row, tdsVal, dedVal) => {
 };
 
 export default function MoneyReceipt() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const editLoadedKey = useRef("");
   const { dialog, closeAlert, showError, showSuccess } = useAlert();
   const { isLoading, showLoading, hideLoading } = useLoading();
   const [locations, setLocations] = useState([]);
   const [partners, setPartners] = useState([]);
+  const [partnersReady, setPartnersReady] = useState(false);
   const [pendingCustomers, setPendingCustomers] = useState([]);
   const [banks, setBanks] = useState([]);
   const [company, setCompany] = useState(null);
@@ -689,7 +694,10 @@ export default function MoneyReceipt() {
       setLocations(list);
       setForm((prev) => ({ ...prev, loc_code: sessionBranchLabel(list) || prev.loc_code }));
     }).catch(() => {});
-    fetchAllBusinessPartners().then((d) => setPartners(Array.isArray(d) ? d : [])).catch(() => {});
+    fetchAllBusinessPartners()
+      .then((d) => setPartners(Array.isArray(d) ? d : []))
+      .catch(() => {})
+      .finally(() => setPartnersReady(true));
     fetchMrBanks().then((d) => setBanks(Array.isArray(d) ? d : [])).catch(() => {});
     fetchAllCompanies().then((d) => { if (Array.isArray(d) && d.length) setCompany(d[0]); }).catch(() => {});
     fetchChargeMaster().then((d) => setChargeMaster(Array.isArray(d) ? d : [])).catch(() => {});
@@ -1265,15 +1273,16 @@ export default function MoneyReceipt() {
     setEditNoMode(false);
   };
 
-  const loadByNo = async () => {
-    const no = String(form.mr_no || "").trim();
+  const loadByNo = async (noArg, locArg) => {
+    const no = String(noArg ?? form.mr_no ?? "").trim();
+    const branch = locArg || locCode;
     if (!no || no.toUpperCase() === "AUTO") {
       showError("Enter a receipt number");
       return;
     }
     try {
       showLoading();
-      const data = await fetchMoneyReceiptByNumber(no, locCode);
+      const data = await fetchMoneyReceiptByNumber(no, branch);
       if (!data) {
         showError("Receipt " + no + " not found for this branch");
         return;
@@ -1371,6 +1380,23 @@ export default function MoneyReceipt() {
       hideLoading();
     }
   };
+
+  useEffect(() => {
+    const req = location.state?.editReceipt;
+    if (!req?.mr_no || !locations.length || !partnersReady) return;
+    const key = `${req.mr_no}|${req.mr_date}|${req.loc_code}`;
+    if (editLoadedKey.current === key) return;
+    editLoadedKey.current = key;
+    const loginLoc = getSessionLocCode();
+    if (loginLoc && locCodeOf(req.loc_code) && locCodeOf(req.loc_code) !== locCodeOf(loginLoc)) {
+      showError("This receipt belongs to another branch");
+      return;
+    }
+    loadByNo(req.mr_no, req.loc_code).finally(() => {
+      navigate(location.pathname, { replace: true, state: {} });
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.state, locations.length, partnersReady]);
 
   const handleEditClick = () => {
     if (!editNoMode) {

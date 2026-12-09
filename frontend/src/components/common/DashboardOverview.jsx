@@ -169,16 +169,12 @@ const BAR_TICK = {
 const barTick = (item) => item.tick || BAR_TICK[item.label] || item.label;
 
 const barValue = (item) => {
-  const shown = item.display != null ? String(item.display) : "";
+  const shown = item.display != null ? String(item.display).replace(/₹/g, "") : "";
   if (shown && shown.length <= 8) return shown;
   const n = Number(item.value) || 0;
-  const money = shown.includes("₹");
-  const body = Math.abs(n) >= 100000
-    ? `${(n / 100000).toFixed(1)}L`
-    : Math.abs(n) >= 1000
-      ? `${Math.round(n / 1000)}k`
-      : String(Math.round(n));
-  return money ? `₹${body}` : body;
+  if (Math.abs(n) >= 100000) return `${(n / 100000).toFixed(1)}L`;
+  if (Math.abs(n) >= 1000) return `${Math.round(n / 1000)}k`;
+  return String(Math.round(n));
 };
 
 function ColumnChart({ items, onItem }) {
@@ -383,18 +379,18 @@ function CustomerTable({ rows, onOpen }) {
     ["submittedAmt", "Bills submitted amount", "is-sub"],
     ["receiptNos", "Receipts", "is-receipt"],
     ["receiptAmt", "Receipt amount", "is-receipt"],
-    ["os30", "Outstanding 0–30", "is-os"],
-    ["os60", "Outstanding 31–60", "is-os"],
-    ["os90", "Outstanding 61–90", "is-os"],
-    ["osOver", "Outstanding above 90", "is-os"],
+    ["os30", "Outstanding 0–30", "os-d30"],
+    ["os60", "Outstanding 31–60", "os-d60"],
+    ["os90", "Outstanding 61–90", "os-d90"],
+    ["osOver", "Outstanding above 90", "os-over"],
   ];
   const isAmount = (key) => /Amt$/.test(key) || key.startsWith("os");
   const totalOf = (key) => rows.reduce((sum, row) => sum + numOf(row[key]), 0);
   const totalText = (key) => {
     const sum = totalOf(key);
     if (!isAmount(key)) return sum.toLocaleString("en-IN");
-    if (!sum) return "₹0";
-    return `₹${sum.toFixed(1)}L`;
+    if (!sum) return "0";
+    return `${sum.toFixed(1)}L`;
   };
   return (
     <div className="ovCustScroll" ref={scrollRef}>
@@ -430,10 +426,10 @@ function CustomerTable({ rows, onOpen }) {
             <th className="is-bill">Nos</th><th className="is-bill">Amt</th>
             <th className="is-sub">Nos</th><th className="is-sub">Amt</th>
             <th className="is-receipt">Nos</th><th className="is-receipt">Amt</th>
-            <th className="is-os">0–30</th>
-            <th className="is-os">31–60</th>
-            <th className="is-os">61–90</th>
-            <th className="is-os">Above 90</th>
+            <th className="os-d30">0–30</th>
+            <th className="os-d60">31–60</th>
+            <th className="os-d90">61–90</th>
+            <th className="os-over">Above 90</th>
           </tr>
         </thead>
         <tbody>
@@ -526,8 +522,8 @@ function VendorTable({ rows, onOpen }) {
     }
     const sum = rows.reduce((total, row) => total + numOf(row[key]), 0);
     if (!isAmount(key)) return sum.toLocaleString("en-IN");
-    if (!sum) return "₹0";
-    return `₹${sum.toFixed(1)}L`;
+    if (!sum) return "0";
+    return `${sum.toFixed(1)}L`;
   };
   return (
     <div className="ovCustScroll" ref={scrollRef}>
@@ -818,10 +814,10 @@ export default function DashboardOverview({ data, loading = false }) {
     { label: "Paid", value: Number(fyRevenue.paid?.amount ?? fyRevenue.paid?.total ?? 0), color: "#0f766e", period: "fy", slice: "paid" },
     { label: "TBB billed", value: Number(fyRevenue.tbb?.billed || 0), color: "#1d4ed8", period: "fy", slice: "tbb_billed" },
     { label: "TBB unbilled", value: Number(fyRevenue.tbb?.unbilled || 0), color: "#b91c1c", period: "fy", slice: "tbb_unbilled" },
-  ].map((item) => ({ ...item, display: `₹${item.value.toLocaleString("en-IN", { maximumFractionDigits: 0 })}` }));
+  ].map((item) => ({ ...item, display: item.value.toLocaleString("en-IN", { maximumFractionDigits: 0 }) }));
   const revenueBars = (revenueBoard?.periods || []).map((period, index) => {
     const total = Number(period.topay?.total || 0) + Number(period.paid?.total || 0) + Number(period.tbb?.total || 0);
-    return { label: period.label, value: total, display: `₹${total.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`, color: PALETTE[index % PALETTE.length], period: period.key, slice: "all" };
+    return { label: period.label, value: total, display: total.toLocaleString("en-IN", { maximumFractionDigits: 0 }), color: PALETTE[index % PALETTE.length], period: period.key, slice: "all" };
   });
   const revenueMode = viewOf("Revenue");
   const monthMode = viewOf("Month wise");
@@ -832,7 +828,7 @@ export default function DashboardOverview({ data, loading = false }) {
       label: month.label,
       tick: String(month.label || "").split(" ")[0] || month.label,
       value: Number(month.total || 0),
-      display: `₹${Number(month.total || 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`,
+      display: Number(month.total || 0).toLocaleString("en-IN", { maximumFractionDigits: 0 }),
       color: PALETTE[index % PALETTE.length],
       period: month.key,
       slice: "all",

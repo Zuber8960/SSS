@@ -1,5 +1,6 @@
 const db = require('../../config/db');
 const { applyTenant } = require('../../utils/tenantScope');
+const { findManifestAtLocationTown } = require('./cns.controller');
 
 const assertDocketsOwned = async (trx, details, tenantId) => {
   const nos = [...new Set((details || [])
@@ -160,6 +161,36 @@ const applyUnloadingDispatch = async (trx, { fromLoc, details, sign }) => {
   }
 };
 
+const assertUniqueDispatch = async (trx, { fromLoc, fromTown, details, tenantId, exclude }) => {
+  const seen = new Set();
+  for (const row of details || []) {
+    const docketNo = String(row.dwb_no || row.docket_no || '').trim();
+    if (!docketNo) continue;
+    const key = docketNo.toUpperCase();
+    if (seen.has(key)) {
+      const err = new Error(`Docket ${docketNo} is listed more than once on this manifest`);
+      err.status = 409;
+      throw err;
+    }
+    seen.add(key);
+    const existing = await findManifestAtLocationTown({
+      docketNo,
+      fromLoc,
+      fromTown: fromTown || '',
+      tenantId,
+      exclude,
+      trx,
+    });
+    if (existing) {
+      const err = new Error(
+        `Docket ${docketNo} is already on manifest ${existing.mnf_no} from ${existing.mnf_loc}${existing.mnf_from_town ? ` / ${existing.mnf_from_town}` : ''}`
+      );
+      err.status = 409;
+      throw err;
+    }
+  }
+};
+
 const validManifestDetails = (detailsData) =>
   (detailsData || []).filter(
     (row) =>
@@ -181,6 +212,12 @@ const createManifest = async (headerData, detailsData) => {
     // Generate next manifest no
     const nextNo = await getNextManifestNo();
     await assertDocketsOwned(trx, detailsData, headerData.tenant_id);
+    await assertUniqueDispatch(trx, {
+      fromLoc: headerData.mnf_loc,
+      fromTown: headerData.mnf_from_town,
+      details: detailsData,
+      tenantId: headerData.tenant_id,
+    });
 
     // Build header row
     const headerRow = {
@@ -269,10 +306,17 @@ const updateManifest = async (keys, data, trx = db) => {
 
 /* ================= UPDATE MANIFEST DETAILS (delete all + re-insert) ================= */
 
-const updateManifestDetails = async (keys, detailsData, tenantId) => {
+const updateManifestDetails = async (keys, detailsData, tenantId, place = {}) => {
   const trx = await db.transaction();
   try {
     await assertDocketsOwned(trx, detailsData, tenantId);
+    await assertUniqueDispatch(trx, {
+      fromLoc: place.fromLoc || keys.mnf_loc,
+      fromTown: place.fromTown ?? '',
+      details: detailsData,
+      tenantId,
+      exclude: keys,
+    });
     const oldDetails = await trx('sss.sst_mnf_dtl').where(keys).select('*');
     await applyUnloadingDispatch(trx, {
       fromLoc: keys.mnf_loc,
@@ -332,7 +376,10 @@ const getManifestsByDocketNo = async (docketNo, tenant_id) => {
         .andOn('dtl.mnf_loc', '=', 'hdr.mnf_loc')
         .andOn('dtl.mnf_date', '=', 'hdr.mnf_date');
     })
-    .where({ 'dtl.dwb_no': docketNo});
+    .where({ 'dtl.dwb_no': docketNo})
+    .andWhere(function () {
+      this.where('hdr.record_status', 0).orWhereNull('hdr.record_status');
+    });
   applyTenant(query, 'hdr.tenant_id', tenant_id);
   return query.select(
       'hdr.*'
@@ -342,11 +389,45 @@ const getManifestsByDocketNo = async (docketNo, tenant_id) => {
 
 /* ================= DELETE MANIFEST (soft) ================= */
 
-const deleteManifest = async (keys, trx = db) => {
-  const { tenant_id, ...rest } = keys || {};
-  const query = trx('sss.sst_mnf_hdr').where(rest);
-  applyTenant(query, 'tenant_id', tenant_id);
-  return query.update({ record_status: 1 });
+const deleteManifest = async (header, trx, tenantId) => {
+  const keys = { mnf_no: header.mnf_no, mnf_loc: header.mnf_loc, mnf_date: header.mnf_date };
+
+  const hired = await trx('sss.sst_vha_dtl')
+    .where({ mnf_no: header.mnf_no })
+    .whereRaw("UPPER(TRIM(COALESCE(mnf_loc, ''))) = UPPER(TRIM(?))", [header.mnf_loc])
+    .first();
+  if (hired) {
+    const err = new Error(`Manifest ${header.mnf_no} is on hire voucher ${hired.vha_no}. Remove it from the hire voucher before deleting.`);
+    err.status = 409;
+    throw err;
+  }
+
+  const redispatched = await trx('sss.sst_unloading_dtl')
+    .where({ mnf_no: header.mnf_no })
+    .whereRaw('COALESCE(desp_pkgs, 0) > 0')
+    .first();
+  if (redispatched) {
+    const err = new Error(`Docket ${redispatched.docket_no} was dispatched again after this unloading. Delete that later manifest first.`);
+    err.status = 409;
+    throw err;
+  }
+
+  const details = await trx('sss.sst_mnf_dtl').where(keys).select('*');
+  await applyUnloadingDispatch(trx, { fromLoc: header.mnf_loc, details, sign: -1 });
+
+  await trx('sss.sst_unloading_dtl')
+    .where({ mnf_no: header.mnf_no })
+    .andWhere(function () {
+      this.whereRaw("UPPER(TRIM(COALESCE(mnf_from_loc, ''))) = UPPER(TRIM(?))", [header.mnf_loc])
+        .orWhereRaw("TRIM(COALESCE(mnf_from_loc, '')) = ''");
+    })
+    .del();
+
+  await trx('sss.sst_mnf_dtl').where(keys).del();
+
+  const headerUpdate = trx('sss.sst_mnf_hdr').where(keys);
+  applyTenant(headerUpdate, 'tenant_id', tenantId);
+  await headerUpdate.update({ record_status: 1, aud_date: new Date() });
 };
 
 /* ================= GET VEHICLE TRACKING DATA ================= */

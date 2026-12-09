@@ -3,6 +3,7 @@ import { Dialog, DialogContent, IconButton, CircularProgress } from "@mui/materi
 import CloseIcon from "@mui/icons-material/Close";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import { fetchDeliveryBoard, fetchDeliveryDockets } from "../../utils/dashboard";
+import { docketLocations } from "../../utils/tbbLocations";
 
 const fmt = (n) => Number(n || 0).toLocaleString("en-IN");
 
@@ -138,7 +139,7 @@ export function DeliveryBoard({ board, onSlice }) {
 }
 
 const downloadDockets = (title, rows) => {
-  const headers = ["Sr No", "Docket", "Scheduled date", "Arrival", "Delivery date", "Lane", "From", "To", "Consignor", "Consignee", "Pkgs", "Weight", "Status"];
+  const headers = ["Sr No", "Docket", "Scheduled date", "Arrival", "Delivery date", "Lane", "From", "To", "Locations", "Consignor", "Consignee", "Pkgs", "Weight", "Status"];
   const body = rows.map((row, index) => [
     index + 1,
     row.docket_no || "",
@@ -148,6 +149,7 @@ const downloadDockets = (title, rows) => {
     row.lane || "",
     `${row.docket_loc || ""}${row.docket_pickup_town ? ` · ${row.docket_pickup_town}` : ""}`,
     `${row.docket_to_loc || ""}${row.docket_dly_town ? ` · ${row.docket_dly_town}` : ""}`,
+    docketLocations(row.docket_loc, row.docket_to_loc, row.docket_pay_type),
     row.cnor_name || "",
     row.cnee_name || "",
     row.docket_tot_pkgs ?? "",
@@ -264,6 +266,7 @@ export default function DeliveryDrill({ open, onClose, start = null }) {
                             <th>Lane</th>
                             <th>From</th>
                             <th>To</th>
+                            <th>Locations</th>
                             <th>Consignor</th>
                             <th>Consignee</th>
                             <th>Pkgs</th>
@@ -273,7 +276,7 @@ export default function DeliveryDrill({ open, onClose, start = null }) {
                         </thead>
                         <tbody>
                           {rows.length === 0 && (
-                            <tr><td colSpan={13} className="ordEmpty">No dockets in this slice</td></tr>
+                            <tr><td colSpan={14} className="ordEmpty">No dockets in this slice</td></tr>
                           )}
                           {rows.map((row, index) => (
                             <tr key={row.docket_no}>
@@ -285,6 +288,7 @@ export default function DeliveryDrill({ open, onClose, start = null }) {
                               <td>{row.lane}</td>
                               <td>{row.docket_loc}{row.docket_pickup_town ? ` · ${row.docket_pickup_town}` : ""}</td>
                               <td>{row.docket_to_loc}{row.docket_dly_town ? ` · ${row.docket_dly_town}` : ""}</td>
+                              <td>{docketLocations(row.docket_loc, row.docket_to_loc, row.docket_pay_type)}</td>
                               <td>{row.cnor_name}</td>
                               <td>{row.cnee_name}</td>
                               <td>{row.docket_tot_pkgs}</td>

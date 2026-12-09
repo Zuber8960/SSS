@@ -62,7 +62,7 @@ router.get('/:invoiceNo/:invoiceDate/:invoiceLoc', async (req, res) => {
     const { invoiceNo, invoiceDate, invoiceLoc } = req.params;
     const company_code = req.tenant_id || null;
     const data = await CustomerBillController.getFullInvoice(
-      Number(invoiceNo),
+      String(invoiceNo ?? '').trim(),
       invoiceDate,
       invoiceLoc,
       company_code
@@ -83,7 +83,7 @@ router.get('/:invoiceNo/:invoiceDate/:invoiceLoc/details', async (req, res) => {
     const { invoiceNo, invoiceDate, invoiceLoc } = req.params;
     const company_code = req.tenant_id || null;
     const data = await CustomerBillController.getInvoiceDetail(
-      Number(invoiceNo),
+      String(invoiceNo ?? '').trim(),
       invoiceDate,
       invoiceLoc,
       company_code
@@ -113,7 +113,7 @@ router.put('/:invoiceNo/:invoiceDate/:invoiceLoc', async (req, res) => {
     const { invoiceNo, invoiceDate, invoiceLoc } = req.params;
     const { tenant_id } = req;
     const data = await CustomerBillController.updateInvoice(
-      Number(invoiceNo),
+      String(invoiceNo ?? '').trim(),
       invoiceDate,
       invoiceLoc,
       req.body,
@@ -136,7 +136,7 @@ router.post('/:invoiceNo/:invoiceDate/:invoiceLoc/cancel', async (req, res) => {
     const { tenant_id } = req;
     const userId = req.user?.user_id || req.body?.modified_by || null;
     const data = await CustomerBillController.cancelInvoice(
-      Number(invoiceNo),
+      String(invoiceNo ?? '').trim(),
       invoiceDate,
       invoiceLoc,
       tenant_id,
@@ -157,7 +157,7 @@ router.delete('/:invoiceNo/:invoiceDate/:invoiceLoc', async (req, res) => {
   try {
     const { invoiceNo, invoiceDate, invoiceLoc } = req.params;
     const deletedCount = await CustomerBillController.deleteInvoice(
-      Number(invoiceNo),
+      String(invoiceNo ?? '').trim(),
       invoiceDate,
       invoiceLoc,
       req.tenant_id || null

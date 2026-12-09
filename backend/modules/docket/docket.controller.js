@@ -391,16 +391,27 @@ const getDocketsForBilling = async ({
     .filter((v) => v && v !== "0");
   const numIds = rawIds.map((v) => Number(v)).filter((n) => Number.isFinite(n));
 
-  // Same from and to, TBB: bill the consignee only when that consignee's CMF is Y
-  // and the consignor's CMF is not. Both Y stays with the consignor.
-  // Pay location can be another branch; it does not change the billing customer.
+  // TBB bills the consignee in two cases. Same from and to: consignee CMF is Y
+  // and consignor CMF is not. A different destination whose pay location is that
+  // destination is billed to the consignee.
   const billConsignee = `
     UPPER(TRIM(COALESCE(d.docket_pay_type, ''))) IN ('', 'TBB')
-    AND UPPER(TRIM(SPLIT_PART(COALESCE(d.docket_loc::text, ''), ' - ', 1))) <> ''
-    AND UPPER(TRIM(SPLIT_PART(COALESCE(d.docket_loc::text, ''), ' - ', 1)))
-        = UPPER(TRIM(SPLIT_PART(COALESCE(d.docket_to_loc::text, ''), ' - ', 1)))
-    AND UPPER(TRIM(COALESCE(cnee.cmf_flag, ''))) IN ('Y', 'YES', '1')
-    AND UPPER(TRIM(COALESCE(cnor.cmf_flag, ''))) NOT IN ('Y', 'YES', '1')
+    AND (
+      (
+        UPPER(TRIM(SPLIT_PART(COALESCE(d.docket_loc::text, ''), ' - ', 1))) <> ''
+        AND UPPER(TRIM(SPLIT_PART(COALESCE(d.docket_loc::text, ''), ' - ', 1)))
+            = UPPER(TRIM(SPLIT_PART(COALESCE(d.docket_to_loc::text, ''), ' - ', 1)))
+        AND UPPER(TRIM(COALESCE(cnee.cmf_flag, ''))) IN ('Y', 'YES', '1')
+        AND UPPER(TRIM(COALESCE(cnor.cmf_flag, ''))) NOT IN ('Y', 'YES', '1')
+      )
+      OR (
+        UPPER(TRIM(SPLIT_PART(COALESCE(d.docket_to_loc::text, ''), ' - ', 1))) <> ''
+        AND UPPER(TRIM(SPLIT_PART(COALESCE(d.docket_loc::text, ''), ' - ', 1)))
+            <> UPPER(TRIM(SPLIT_PART(COALESCE(d.docket_to_loc::text, ''), ' - ', 1)))
+        AND UPPER(TRIM(SPLIT_PART(COALESCE(d.docket_pay_loc::text, ''), ' - ', 1)))
+            = UPPER(TRIM(SPLIT_PART(COALESCE(d.docket_to_loc::text, ''), ' - ', 1)))
+      )
+    )
   `;
 
   const query = db("sss.sst_docket as d")

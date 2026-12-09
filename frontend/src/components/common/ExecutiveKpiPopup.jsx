@@ -18,6 +18,7 @@ import {
 } from "@mui/icons-material";
 import { DataTable } from "./MasterPage";
 import { fetchAllDockets } from "../../utils/docket";
+import { docketLocations } from "../../utils/tbbLocations";
 import { fetchAllInvoices, fetchBilledDocketNos } from "../../utils/customerBill";
 import { fetchCustomerBills, fetchCustomerReceipts, fetchInTransitDockets } from "../../utils/dashboard";
 import { fetchAllManifests } from "../../utils/manifest";
@@ -145,6 +146,10 @@ const docketColumns = [
   { key: "docket_pickup_town", label: "From Town", minWidth: 120 },
   { key: "docket_to_loc", label: "To Location", minWidth: 120 },
   { key: "docket_dly_town", label: "To Town", minWidth: 120 },
+  {
+    key: "locations", label: "Locations", minWidth: 160, align: "left",
+    render: (row) => docketLocations(row.docket_loc, row.docket_to_loc, row.docket_pay_type || row.pay),
+  },
   { key: "cnor_name", label: "Consignor", minWidth: 150 },
   { key: "cnee_name", label: "Consignee", minWidth: 150 },
   { key: "docket_load_type", label: "Type", minWidth: 90 },
@@ -171,7 +176,7 @@ const ewbColumns = [
   { key: "ewb_valid", label: "EWB Valid Upto", minWidth: 130 },
 ];
 
-const rupee = (value) => `₹${num(value).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const rupee = (value) => num(value).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 const billTypeLabel = (value) => ({
   R: "Regular",
@@ -565,6 +570,7 @@ export default function ExecutiveKpiPopup({ open, detail, onClose }) {
       .filter((row) => passesFilters(row, filters))
       .filter((row) => textMatch(q, [
         row.docket_no, row.cnor_name, row.cnee_name, row.docket_loc, row.docket_to_loc,
+        docketLocations(row.docket_loc, row.docket_to_loc, row.docket_pay_type || row.pay),
         row.docket_pickup_town, row.docket_dly_town, row.docket_load_type, row.invoice_no,
         row.bp_name, row.loc_code, row.desp_veh_no, row.mnf_no, row.mnf_loc, row.mnf_to_loc,
         row.vehicle_no, row.owner_name, row.vha_no, row.vendor_name, row.vehicle_regis_no,

@@ -1,6 +1,7 @@
 -- Factory charge of 500 when both consignor and consignee have factory_charge_yn = 'Y'.
--- Fuel surcharge of 50 when the consignor factory_charge_yn is 'Y'.
+-- Fuel surcharge of 7% and FOV of 50 when the consignor factory_charge_yn is 'Y'.
 -- ODA charge of 1000 when the consignor factory_charge_yn is Y and the to-town oda_flag is Y.
+-- Pickup towns Gurgaon, Pataudi, and Uncha Majra use the Gurgaon rate card.
 -- Minimum rate is returned for FREIGHT only. Other rate types return 0.
 DROP FUNCTION IF EXISTS sss.get_cust_rate(
     character varying, character varying, character varying, character varying,
@@ -31,8 +32,16 @@ DECLARE
     v_fac VARCHAR(1) := 'N';
     v_cnor_fac VARCHAR(1) := 'N';
     v_oda VARCHAR(1) := 'N';
+    v_ftown VARCHAR(100);
     j   RECORD;
 BEGIN
+    -- Gurgaon, Pataudi, and Uncha Majra are the same pickup town for the rate card.
+    v_ftown := CASE
+                 WHEN UPPER(REGEXP_REPLACE(BTRIM(COALESCE(p_ftown, '')), '[^A-Z0-9]', '', 'g'))
+                      IN ('GURGAON', 'PATAUDI', 'UNCHAMAJRA')
+                 THEN 'GURGAON'
+                 ELSE p_ftown
+               END;
 
     --------------------------------------------------
     -- CHECK CUSTOMER FLAG
@@ -71,7 +80,7 @@ BEGIN
               AND service_type ='PTL'
               AND loc_code = p_loccode
               AND bp_code::NUMERIC = p_ccode::NUMERIC
-              AND from_loc = p_floc || '_' || p_ftown
+              AND from_loc = p_floc || '_' || v_ftown
               AND to_loc = (
                     SELECT zone_name
                     FROM sss.ssm_town_zone
@@ -110,7 +119,7 @@ BEGIN
               AND service_type = 'PTL'
               AND loc_code = p_loccode
               AND bp_code::NUMERIC = p_ccode::NUMERIC
-              AND from_loc = p_floc || '_' || p_ftown
+              AND from_loc = p_floc || '_' || v_ftown
               AND to_loc = (
                     SELECT zone_name
                     FROM sss.ssm_town_zone
@@ -151,7 +160,7 @@ BEGIN
               AND service_type = p_styp
               AND loc_code = p_loccode
               AND bp_code::NUMERIC = p_ccode::NUMERIC
-              AND from_loc = p_floc || '_' || p_ftown
+              AND from_loc = p_floc || '_' || v_ftown
               AND to_loc = p_tloc || '_' || p_ttown
               AND rate_type = 'FREIGHT'
               AND p_cwt BETWEEN from_weight AND to_weight
@@ -183,7 +192,7 @@ BEGIN
               AND service_type = p_styp
               AND loc_code = p_loccode
               AND bp_code::NUMERIC = p_ccode::NUMERIC
-              AND from_loc = p_floc || '_' || p_ftown
+              AND from_loc = p_floc || '_' || v_ftown
               AND to_loc = p_tloc || '_' || p_ttown
               AND rate_type <> 'FREIGHT'
               AND p_cwt BETWEEN from_weight AND to_weight
@@ -202,7 +211,7 @@ BEGIN
     END IF;
 
     --------------------------------------------------
-    -- FUEL SURCHARGE: consignor factory charge flag is Y
+    -- FUEL SURCHARGE AND FOV: consignor factory charge flag is Y
     --------------------------------------------------
     IF p_cnor_id IS NOT NULL THEN
         SELECT UPPER(TRIM(COALESCE(factory_charge_yn, 'N')))
@@ -212,9 +221,15 @@ BEGIN
 
         IF COALESCE(v_cnor_fac, 'N') = 'Y' THEN
             IF xno IS NULL OR xno IN ('RNA', 'RNF') THEN
-                xno := '://FUEL SURCHARGE//FIXED//50//0';
+                xno := '://FUEL SURCHARGE//PERCENT//7//0';
             ELSE
-                xno := xno || '://FUEL SURCHARGE//FIXED//50//0';
+                xno := xno || '://FUEL SURCHARGE//PERCENT//7//0';
+            END IF;
+
+            IF xno IS NULL OR xno IN ('RNA', 'RNF') THEN
+                xno := '://FREIGHT ON VALUE//FIXED//50//0';
+            ELSE
+                xno := xno || '://FREIGHT ON VALUE//FIXED//50//0';
             END IF;
         END IF;
     END IF;

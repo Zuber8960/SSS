@@ -13,12 +13,19 @@ import Api from '../services/Api';
  *   DOCKET FROM TOWN = MANIFEST FROM TOWN
  *   AND (TOT_PKGS - DESP_PKGS) > 0
  */
-export const validateLocalPickup = (docketNo, fromLoc, fromTown) =>
+const excludeParams = (exclude) => exclude?.mnf_no ? {
+  excludeMnfNo: exclude.mnf_no,
+  excludeMnfLoc: exclude.mnf_loc,
+  excludeMnfDate: exclude.mnf_date,
+} : {};
+
+export const validateLocalPickup = (docketNo, fromLoc, fromTown, exclude) =>
   Api.get(`/cns/validate/local-pickup`, {
     params: {
       docketNo,
       fromLoc,
       fromTown,
+      ...excludeParams(exclude),
     },
   }).then((r) => r.data.data || r.data);
 
@@ -32,12 +39,13 @@ export const validateLocalPickup = (docketNo, fromLoc, fromTown) =>
  *      unld_loc_code = MANIFEST FROM LOC
  *      and (pkgs_received - desp_pkgs) > 0
  */
-export const validateLongHaul = (docketNo, fromLoc, fromTown) =>
+export const validateLongHaul = (docketNo, fromLoc, fromTown, exclude) =>
   Api.get(`/cns/validate/long-haul`, {
     params: {
       docketNo,
       fromLoc,
       fromTown,
+      ...excludeParams(exclude),
     },
   }).then((r) => r.data.data || r.data);
 
@@ -50,13 +58,15 @@ export const validateLongHaul = (docketNo, fromLoc, fromTown) =>
  *   docket_to_loc = MANIFEST TO LOC
  *   docket_to_town = MANIFEST TO TOWN
  */
-export const validateLocalDelivery = (docketNo, fromLoc, toLoc, toTown) =>
+export const validateLocalDelivery = (docketNo, fromLoc, toLoc, toTown, fromTown, exclude) =>
   Api.get(`/cns/validate/local-delivery`, {
     params: {
       docketNo,
       fromLoc,
+      fromTown,
       toLoc,
       toTown,
+      ...excludeParams(exclude),
     },
   }).then((r) => r.data.data || r.data);
 
@@ -65,7 +75,12 @@ export const fetchLocalPickupDockets = (fromLoc, fromTown, manifestDate) =>
     params: { fromLoc, fromTown, manifestDate },
   }).then((r) => r.data.data || []);
 
-export const fetchLocalDeliveryDockets = (fromLoc, toLoc, toTown, manifestDate) =>
+export const fetchLocalDeliveryDockets = (fromLoc, toLoc, toTown, manifestDate, fromTown) =>
   Api.get(`/cns/local-delivery-dockets`, {
-    params: { fromLoc, toLoc, toTown, manifestDate },
+    params: { fromLoc, fromTown, toLoc, toTown, manifestDate },
+  }).then((r) => r.data.data || []);
+
+export const fetchManifestedDockets = (fromLoc, fromTown) =>
+  Api.get(`/cns/manifested-dockets`, {
+    params: { fromLoc, fromTown },
   }).then((r) => r.data.data || []);

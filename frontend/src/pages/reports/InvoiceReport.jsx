@@ -7,12 +7,14 @@ import CommonAlertDialog from "../../components/common/CommonAlertDialog";
 import useLoading from "../../components/common/UseLoading";
 import LoadingOverlay from "../../components/common/LoadingOverlay";
 import { fetchAllInvoices, fetchInvoiceDetails } from "../../utils/customerBill";
+import { fetchCreditNote, fetchCreditNoteReport } from "../../utils/creditNote";
+import { printCreditNote } from "../../components/common/CreditNotePrint";
 import { fetchAllBusinessPartners } from "../../utils/businessPartner";
 import { fetchAllLocations } from "../../utils/locationMaster";
 import { fetchAllCompanies } from "../../utils/companyMaster";
 import { RefreshIcon, PrintIcon, ExportIcon, CloseIcon, EditIcon, ViewIcon } from "../../components/common/icons";
 import { printInvoice, resolveBillToCustomer } from "../../components/common/InvoicePrint";
-import { IconButton, Tooltip, Button, TextField, Autocomplete, Menu, MenuItem, ListItemIcon, ListItemText } from "@mui/material";
+import { IconButton, Tooltip, Button, TextField, Autocomplete, Menu, MenuItem, ListItemIcon, ListItemText, Radio, RadioGroup, FormControlLabel } from "@mui/material";
 import ArrowDropDownIcon from "@mui/icons-material/ArrowDropDown";
 import moment from "moment";
 import { getDateFormat } from "../../utils/tenantService";
@@ -69,11 +71,11 @@ const isCancelFlag = (value) => {
 };
 
 const combinedColumns = [
-  { key: "invoice_no", label: "Inv\nNo", minWidth: 72, align: "left", sortComparator: (a, b) => Number(a) - Number(b) },
+  { key: "invoice_no", label: "Inv\nNo", minWidth: 124, align: "left", sortComparator: (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true }) },
   { key: "invoice_date", label: "Inv\nDate", minWidth: 78 },
   { key: "bp_name", label: "Customer", minWidth: 240, flex: 2.2, align: "left" },
   { key: "loc_label", label: "Branch", minWidth: 110, align: "left" },
-  { key: "invoice_type", label: "Type", minWidth: 56 },
+  { key: "invoice_type", label: "Type", minWidth: 96 },
   { key: "sac_label", label: "SAC", minWidth: 88, flex: 0.55, align: "left" },
   { key: "docket_chrwt", label: "Chg\nWt", minWidth: 44 },
   { key: "freight", label: "Frt.", minWidth: 96 },
@@ -91,6 +93,7 @@ const combinedColumns = [
   { key: "igst", label: "IGST", minWidth: 60 },
   { key: "total_inv_amt", label: "Inv\nAmt", minWidth: 84 },
   { key: "inv_sub_date", label: "Subm.\nDate", minWidth: 78 },
+  { key: "adjusted_on", label: "Adjusted\nOn", minWidth: 86 },
   {
     key: "cancel_flag",
     label: "Cancel",
@@ -100,6 +103,44 @@ const combinedColumns = [
 ];
 
 const invoiceReportGridCss = `
+.mainContent.invoice-report-scroll-lock {
+  overflow: hidden !important;
+  display: flex !important;
+  flex-direction: column !important;
+}
+.mainContent.invoice-report-scroll-lock > div:first-child {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.pageBody.invoice-report-body {
+  box-sizing: border-box;
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.invoice-report-page {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.invoice-report-page > :not(.invoice-report-grid) {
+  flex-shrink: 0;
+}
+.invoice-report-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin-top: 10px;
+}
 .invoice-report-page .MuiDataGrid-cell,
 .invoice-report-page .MuiDataGrid-cell *,
 .invoice-report-page .MuiDataGrid-columnHeaderTitle {
@@ -164,6 +205,7 @@ const invoiceReportGridCss = `
 .invoice-report-page .MuiDataGrid-row {
   min-height: 26px !important;
   max-height: 26px !important;
+  transition: background-color 0.15s ease !important;
 }
 .invoice-report-page .MuiDataGrid-row.Mui-selected,
 .invoice-report-page .MuiDataGrid-row.Mui-selected:nth-of-type(even) {
@@ -197,15 +239,11 @@ const invoiceReportGridCss = `
 .invoice-report-page .MuiDataGrid-topContainer {
   height: 48px !important;
   min-height: 48px !important;
-  position: sticky;
-  top: 0;
-  z-index: 40;
-  flex: 0 0 48px;
-}
-.invoice-report-page .MuiDataGrid-virtualScrollerRenderZone {
-  position: relative !important;
+  max-height: 48px !important;
+  position: sticky !important;
   top: 0 !important;
-  transform: none !important;
+  z-index: 40;
+  flex: 0 0 48px !important;
 }
 .invoice-report-page .MuiDataGrid-columnHeaderTitleContainer,
 .invoice-report-page .MuiDataGrid-columnHeaderTitleContainerContent {
@@ -221,36 +259,68 @@ const invoiceReportGridCss = `
   text-align: center !important;
   text-transform: uppercase;
 }
-.invoice-report-page .dataTableWrapper,
-.invoice-report-page .MuiDataGrid-root,
-.invoice-report-page .MuiDataGrid-main {
+.invoice-report-page .dataTableWrapper {
   width: 100% !important;
   max-width: 100% !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  overflow: hidden !important;
 }
-.invoice-report-page .dataTableWrapper,
+.invoice-report-page .dataTableWrapper:hover {
+  transform: none;
+}
 .invoice-report-page .MuiDataGrid-root {
-  min-height: 520px !important;
-  height: 520px !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  max-height: none !important;
   --DataGrid-headerHeight: 48px;
   --DataGrid-headersTotalHeight: 48px;
   --DataGrid-topContainerHeight: 48px;
 }
+.invoice-report-grid > div {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+}
+.invoice-report-page .MuiDataGrid-mainContent,
+.invoice-report-page .MuiDataGrid-main {
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
+  height: auto !important;
+  overflow: hidden !important;
+}
+/* The grid body is the vertical scroller. MUI's overlay bar does not move these rows. */
 .invoice-report-page .MuiDataGrid-virtualScroller {
-  overflow: auto !important;
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
+  height: auto !important;
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
   scrollbar-width: thin !important;
-  scrollbar-color: #93c5fd #e3f2fd;
 }
 .invoice-report-page .MuiDataGrid-virtualScroller::-webkit-scrollbar {
   display: block !important;
-  width: 10px !important;
-  height: 10px !important;
+  width: 12px !important;
+  height: 0 !important;
 }
 .invoice-report-page .MuiDataGrid-virtualScroller::-webkit-scrollbar-thumb {
-  background: #60a5fa;
-  border-radius: 8px;
+  background: #a78bfa;
+  border-radius: 999px;
 }
-.invoice-report-page .MuiDataGrid-virtualScroller::-webkit-scrollbar-track {
-  background: #e3f2fd;
+.invoice-report-page .MuiDataGrid-scrollbar--vertical {
+  display: none !important;
+}
+.invoice-report-page .MuiDataGrid-virtualScrollerRenderZone {
+  position: relative !important;
+  top: 0 !important;
+  transform: none !important;
+  padding-bottom: 16px;
+}
+.invoice-report-page .MuiDataGrid-contentFiller {
+  display: none !important;
 }
 .invoice-report-page .MuiDataGrid-cellEmpty {
   display: none !important;
@@ -271,6 +341,12 @@ const fmtAmt = (v) => {
 };
 
 export default function InvoiceReport() {
+  useEffect(() => {
+    const shell = document.querySelector(".mainContent");
+    if (!shell) return undefined;
+    shell.classList.add("invoice-report-scroll-lock");
+    return () => shell.classList.remove("invoice-report-scroll-lock");
+  }, []);
   const navigate = useNavigate();
   const { dialog, closeAlert, showError, showSuccess } = useAlert();
   const { isLoading, showLoading, hideLoading } = useLoading();
@@ -286,6 +362,7 @@ export default function InvoiceReport() {
   const [fBranch, setFBranch] = useState("");
   const [dFrom, setDFrom] = useState("");
   const [dTo, setDTo] = useState("");
+  const [docKind, setDocKind] = useState("bill");
 
   useEffect(() => {
     // Invoice headers are NOT fetched here — loadAllData() (below) does that and
@@ -306,8 +383,12 @@ export default function InvoiceReport() {
   const loadAllData = async (showLoadingSpinner = false) => {
     if (showLoadingSpinner) showLoading();
     try {
-      const headers = await fetchAllInvoices();
+      const [headers, creditNotes] = await Promise.all([
+        fetchAllInvoices(),
+        fetchCreditNoteReport().catch(() => []),
+      ]);
       const list = Array.isArray(headers) ? headers : [];
+      const notes = Array.isArray(creditNotes) ? creditNotes : [];
 
       // Fetch details for every invoice in parallel
       const detailPromises = list.map(async (inv) => {
@@ -360,6 +441,7 @@ export default function InvoiceReport() {
         const invoiceNo = formatInvoiceNo(inv.invoice_no);
         rows.push({
           id: inv.record_id != null ? `inv-${inv.record_id}` : `inv-${invoiceNo}-${inv.loc_code || ""}-${index}`,
+          doc_kind: "bill",
           invoice_no: invoiceNo,
           invoice_date: invDate,
           bp_name: customer.label,
@@ -380,11 +462,55 @@ export default function InvoiceReport() {
           total_inv_amt: fmtAmt(inv.total_inv_amt ?? sum.total_amt),
           invoice_date_iso: moment(inv.invoice_date).isValid() ? moment(inv.invoice_date).format("YYYY-MM-DD") : "",
           inv_sub_date: toDate(inv.inv_sub_date),
+          adjusted_on: toDate(inv.adjusted_on),
           is_submitted: !!inv.inv_sub_date,
           cancel_flag: isCancelFlag(inv.cancel_flag) ? "Y" : "",
+          row_status: isCancelFlag(inv.cancel_flag) ? "cancelled" : (inv.adjusted_on ? "adjusted" : ""),
         });
       });
-      rows.sort((a, b) => (Number(a.invoice_no) || 0) - (Number(b.invoice_no) || 0));
+      notes.forEach((note) => {
+        const loc = lMap[note.loc_code] || {};
+        const customer = formatCustomer(note, partners);
+        const locLabel = loc.loc_name ? `${loc.loc_code} - ${loc.loc_name}` : note.loc_code || "";
+        rows.push({
+          id: `cn-${note.loc_code || ""}-${note.cn_no}`,
+          doc_kind: "credit",
+          invoice_no: note.cn_no || "",
+          invoice_date: toDate(note.cn_date),
+          bp_name: customer.label,
+          bp_code: customer.code,
+          loc_code: note.loc_code || "",
+          loc_label: locLabel,
+          invoice_type: "Credit Note",
+          sac_code: note.sac_code || "",
+          sac_label: formatSac(note.sac_code),
+          docket_count: note.docket_count || 0,
+          docket_nos: note.docket_nos || "",
+          docket_chrwt: "",
+          freight: "", handling: "", fuel_surcharge: "",
+          factory_charge: "", oda_charge: "", fov: "", stationery: "",
+          door_collection: "", door_delivery: "",
+          taxable_amt: fmtAmt(note.taxable_amt),
+          cgst: fmtAmt(note.cgst_amt),
+          sgst: fmtAmt(note.sgst_amt),
+          igst: fmtAmt(note.igst_amt),
+          total_amt: fmtAmt(note.total_amt),
+          total_inv_amt: fmtAmt(note.total_amt),
+          invoice_date_iso: note.cn_date || "",
+          inv_sub_date: "",
+          adjusted_on: "",
+          is_submitted: false,
+          cancel_flag: isCancelFlag(note.cancel_flag) ? "Y" : "",
+          row_status: isCancelFlag(note.cancel_flag) ? "cancelled" : "",
+          orig_invoice_no: note.orig_invoice_no || "",
+        });
+      });
+      const billNoOrder = (value) => {
+        const text = String(value ?? "").trim();
+        const lead = text.match(/^(\d+)/);
+        return lead ? Number(lead[1]) : Number.MAX_SAFE_INTEGER;
+      };
+      rows.sort((a, b) => billNoOrder(a.invoice_no) - billNoOrder(b.invoice_no) || String(a.invoice_no).localeCompare(String(b.invoice_no)));
       setAllGridRows(rows);
       if (showLoadingSpinner) showSuccess("Data refreshed");
     } catch (e) {
@@ -409,6 +535,8 @@ export default function InvoiceReport() {
     const df = dFrom ? moment(dFrom, "YYYY-MM-DD") : null;
     const dt = dTo ? moment(dTo, "YYYY-MM-DD") : null;
     return allGridRows.filter((row) => {
+      if (docKind === "bill" && row.doc_kind !== "bill") return false;
+      if (docKind === "credit" && row.doc_kind !== "credit") return false;
       if (fc && !String(row.bp_name ?? "").toLowerCase().includes(fc)) return false;
       if (fb && !String(row.loc_label ?? row.loc_code ?? "").toLowerCase().includes(fb)) return false;
       if (df || dt) {
@@ -418,11 +546,11 @@ export default function InvoiceReport() {
           if (dt && rd.isAfter(dt, "day")) return false;
         }
       }
-      if (q && !["invoice_no","bp_name","bp_code","loc_label","loc_code","invoice_type","sac_label","sac_code","docket_nos","inv_sub_date","cancel_flag"]
+      if (q && !["invoice_no","bp_name","bp_code","loc_label","loc_code","invoice_type","sac_label","sac_code","docket_nos","inv_sub_date","adjusted_on","cancel_flag"]
         .some((k) => String(row[k] ?? "").toLowerCase().includes(q))) return false;
       return true;
     });
-  }, [allGridRows, searchText, fCust, fBranch, dFrom, dTo]);
+  }, [allGridRows, searchText, fCust, fBranch, dFrom, dTo, docKind]);
 
   const refresh = () => {
     setSelectedRow(null);
@@ -452,7 +580,11 @@ export default function InvoiceReport() {
   };
 
   const openInvoiceForEdit = (row) => {
-    if (!row) { showError("Please select an invoice"); return; }
+    if (!row) { showError("Please select a row"); return; }
+    if (row.doc_kind === "credit") {
+      navigate("/transaction/credit-note");
+      return;
+    }
     const apiDate = row.invoice_date_iso
       || (moment(row.invoice_date, getDateFormat()).isValid()
         ? moment(row.invoice_date, getDateFormat()).format("YYYY-MM-DD")
@@ -469,10 +601,27 @@ export default function InvoiceReport() {
   };
 
   const handlePrint = async (withDetails) => {
-    if (!selectedRow) { showError("Please select an invoice to print"); return; }
+    if (!selectedRow) { showError("Please select a row to print"); return; }
     try {
       showLoading();
       const inv = selectedRow;
+      if (inv.doc_kind === "credit") {
+        const note = await fetchCreditNote(inv.invoice_no, inv.loc_code);
+        const loc = lMap[inv.loc_code] || {};
+        printCreditNote({
+          header: note.header,
+          details: note.details,
+          supplier: {
+            company_name: company?.company_name || "CARGOYAAN XPRESS PRIVATE LTD",
+            gstin: company?.gstin_no || "",
+            address: company?.regoff_address || "",
+            branch_name: loc.loc_name || inv.loc_code,
+            branch_address: [loc.loc_address, loc.loc_town, loc.loc_state, loc.loc_postal_code].filter(Boolean).join(", "),
+            branch_gstin: loc.gstin_no || note.header?.loc_gstin || "",
+          },
+        });
+        return;
+      }
       const m = moment(inv.invoice_date, getDateFormat());
       const apiDate = inv.invoice_date_iso
         || (m.isValid() ? m.format("YYYY-MM-DD") : inv.invoice_date);
@@ -512,11 +661,22 @@ export default function InvoiceReport() {
 
   return (
     <MainLayout>
-      <PageBody title="Invoice Report">
+      <PageBody title="Invoice Report" className="invoice-report-body">
         <style>{invoiceReportGridCss}</style>
         <div className="invoice-report-page">
         <div className="pageToolbar" style={{ alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", width: "100%" }}>
+            <RadioGroup
+              row
+              value={docKind}
+              onChange={(e) => { setDocKind(e.target.value); setSelectedRow(null); }}
+              sx={{ flex: "0 0 auto", flexWrap: "nowrap", "& .MuiFormControlLabel-label": { fontSize: 13, fontWeight: 700, color: "#0f172a" }, "& .MuiRadio-root": { padding: "4px" } }}
+            >
+              <FormControlLabel value="bill" control={<Radio size="small" />} label="Bill" />
+              <FormControlLabel value="credit" control={<Radio size="small" />} label="Credit Note" />
+              <FormControlLabel value="both" control={<Radio size="small" />} label="Both" />
+            </RadioGroup>
+
             <Tooltip title="Refresh">
               <IconButton onClick={refresh} size="small" sx={{ color: "#0d6efd", "&:hover": { background: "#e3f2fd" } }}>
                 <RefreshIcon />
@@ -712,7 +872,7 @@ export default function InvoiceReport() {
 
         {selectedRow ? (
           <div style={{ marginTop: 10, padding: "8px 14px", background: "#e3f2fd", borderRadius: 8, border: "1.5px solid #90caf9", fontSize: 13, display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
-            <strong style={{ color: "#0d6efd" }}>INV: {selectedRow.invoice_no}</strong>
+            <strong style={{ color: "#0d6efd" }}>{selectedRow.doc_kind === "credit" ? "CN" : "INV"}: {selectedRow.invoice_no}</strong>
             <span>{selectedRow.bp_name || "—"} → {selectedRow.loc_label || selectedRow.loc_code || "—"}</span>
             <span>{selectedRow.invoice_date}</span>
             <span style={{ background: "#dcfce7", color: "#15803d", padding: "2px 10px", borderRadius: 12, fontWeight: 600 }}>₹ {selectedRow.total_inv_amt}</span>
@@ -726,7 +886,7 @@ export default function InvoiceReport() {
           </div>
         )}
 
-        <div style={{ marginTop: 10 }}>
+        <div className="invoice-report-grid">
           <DataTable columns={combinedColumns} rows={gridRows}
             getKey={(r, i) => r.id || i}
             actions={[
@@ -739,13 +899,16 @@ export default function InvoiceReport() {
             actionsPosition="left"
             compact
             rowsPerPage={50}
-            autoHeight
-            scroll={{ afterRows: 25, horizontal: true }}
+            headerHeight={48}
+            rowHeight={26}
+            fillHeight
+            flowRows
+            scroll={{ horizontal: true }}
             checkboxSelection
             disableMultipleRowSelection
             selectedRowColor="#dcfce7"
-            statusKey="cancel_flag"
-            rowColors={{ Y: "#fecaca" }}
+            statusKey="row_status"
+            rowColors={{ cancelled: "#fecaca", adjusted: "#dcfce7" }}
             onRowSelectionModelChange={onSelect} />
         </div>
         </div>

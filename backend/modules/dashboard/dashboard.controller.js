@@ -158,8 +158,8 @@ const getDashboardStats = async (tenant_id) => {
 
 const fmtL = (num) => {
   const n = Number(num || 0);
-  if (n === 0) return '₹0';
-  return `₹${(n / 100000).toFixed(1)}L`;
+  if (n === 0) return '0';
+  return `${(n / 100000).toFixed(1)}L`;
 };
 
 const getDashboardOverview = async (tenant_id) => {
@@ -300,7 +300,8 @@ const getDashboardOverview = async (tenant_id) => {
 
   /* ---------- Customer wise analysis ---------- */
   /* Paid -> consignor. To Pay -> consignee. TBB follows the customer bill:
-     same from and to, consignee CMF Y and consignor CMF not Y -> consignee, else consignor. */
+     same from and to with consignee CMF Y and consignor CMF not Y -> consignee.
+     Pay location at a different destination -> consignee. Otherwise consignor. */
   const customerRows = await db.raw(`
     WITH asof AS (
       SELECT (timezone('Asia/Kolkata', now()))::date AS today
@@ -322,11 +323,22 @@ const getDashboardOverview = async (tenant_id) => {
           WHEN UPPER(TRIM(COALESCE(d.docket_pay_type, ''))) IN ('TO PAY', 'TOPAY', 'TO-PAY') THEN d.cnee_id
           WHEN UPPER(TRIM(COALESCE(d.docket_pay_type, ''))) IN ('PAID', 'PAID BASIS') THEN d.cnor_id
           WHEN UPPER(TRIM(COALESCE(d.docket_pay_type, ''))) IN ('', 'TBB')
-           AND UPPER(TRIM(SPLIT_PART(COALESCE(d.docket_loc::text, ''), ' - ', 1))) <> ''
-           AND UPPER(TRIM(SPLIT_PART(COALESCE(d.docket_loc::text, ''), ' - ', 1)))
-               = UPPER(TRIM(SPLIT_PART(COALESCE(d.docket_to_loc::text, ''), ' - ', 1)))
-           AND UPPER(TRIM(COALESCE(cnee.cmf_flag, ''))) IN ('Y', 'YES', '1')
-           AND UPPER(TRIM(COALESCE(cnor.cmf_flag, ''))) NOT IN ('Y', 'YES', '1')
+           AND (
+             (
+               UPPER(TRIM(SPLIT_PART(COALESCE(d.docket_loc::text, ''), ' - ', 1))) <> ''
+               AND UPPER(TRIM(SPLIT_PART(COALESCE(d.docket_loc::text, ''), ' - ', 1)))
+                   = UPPER(TRIM(SPLIT_PART(COALESCE(d.docket_to_loc::text, ''), ' - ', 1)))
+               AND UPPER(TRIM(COALESCE(cnee.cmf_flag, ''))) IN ('Y', 'YES', '1')
+               AND UPPER(TRIM(COALESCE(cnor.cmf_flag, ''))) NOT IN ('Y', 'YES', '1')
+             )
+             OR (
+               UPPER(TRIM(SPLIT_PART(COALESCE(d.docket_to_loc::text, ''), ' - ', 1))) <> ''
+               AND UPPER(TRIM(SPLIT_PART(COALESCE(d.docket_loc::text, ''), ' - ', 1)))
+                   <> UPPER(TRIM(SPLIT_PART(COALESCE(d.docket_to_loc::text, ''), ' - ', 1)))
+               AND UPPER(TRIM(SPLIT_PART(COALESCE(d.docket_pay_loc::text, ''), ' - ', 1)))
+                   = UPPER(TRIM(SPLIT_PART(COALESCE(d.docket_to_loc::text, ''), ' - ', 1)))
+             )
+           )
             THEN d.cnee_id
           ELSE d.cnor_id
         END AS party_id,
@@ -350,7 +362,7 @@ const getDashboardOverview = async (tenant_id) => {
         SELECT 1 AS billed
           FROM sss.sst_invoice_dtl dtl
           JOIN sss.sst_invoice_hdr h
-            ON CAST(h.invoice_no AS INTEGER) = CAST(dtl.invoice_no AS INTEGER)
+            ON UPPER(TRIM(h.invoice_no::text)) = UPPER(TRIM(dtl.invoice_no::text))
            AND CAST(h.invoice_date AS DATE) = CAST(dtl.invoice_date AS DATE)
            AND UPPER(TRIM(h.loc_code::text)) = UPPER(TRIM(dtl.invoice_loc::text))
          WHERE dtl.docket_no = d.docket_no
@@ -882,6 +894,7 @@ const getOrderDockets = async (tenant_id, { period = 'fy', lane = 'all', slice =
         d.docket_to_loc,
         d.docket_pickup_town,
         d.docket_dly_town,
+        d.docket_pay_type,
         CASE WHEN UPPER(TRIM(COALESCE(d.docket_load_type, ''))) = 'FTL' THEN 'FTL' ELSE 'PTL' END AS lane,
         d.docket_tot_pkgs,
         d.desp_pkgs,
@@ -932,6 +945,7 @@ const DESPATCH_FLAGGED_SQL = `
       d.docket_to_loc,
       d.docket_pickup_town,
       d.docket_dly_town,
+      d.docket_pay_type,
       CASE WHEN UPPER(TRIM(COALESCE(d.docket_load_type, ''))) = 'FTL' THEN 'FTL' ELSE 'PTL' END AS lane,
       d.docket_tot_pkgs,
       d.desp_pkgs,
@@ -1226,7 +1240,7 @@ const getDespatchDockets = async (tenant_id, { period = 'fy', lane = 'all', slic
   const result = await db.raw(`
     ${despatchBoardSql}
     SELECT
-      docket_no, docket_date, docket_loc, docket_to_loc, docket_pickup_town, docket_dly_town,
+      docket_no, docket_date, docket_loc, docket_to_loc, docket_pickup_town, docket_dly_town, docket_pay_type,
       lane, docket_tot_pkgs, desp_pkgs, docket_act_wt, cnor_name, cnee_name,
       ${originSlice ? "'origin'" : 'source'} AS source,
       ${originSlice ? 'origin_bucket' : 'bucket'} AS bucket,
@@ -1442,6 +1456,7 @@ const DELIVERY_SQL = `
       d.docket_to_loc,
       d.docket_pickup_town,
       d.docket_dly_town,
+      d.docket_pay_type,
       CASE WHEN UPPER(TRIM(COALESCE(d.docket_load_type, ''))) = 'FTL' THEN 'FTL' ELSE 'PTL' END AS lane,
       d.docket_tot_pkgs,
       d.docket_act_wt,
@@ -1604,7 +1619,7 @@ const getDeliveryDockets = async (tenant_id, { period = 'fy', slice = 'delivered
   }
   const result = await db.raw(`
     ${DELIVERY_SQL}
-    SELECT docket_no, docket_date, docket_loc, docket_to_loc, docket_pickup_town, docket_dly_town,
+    SELECT docket_no, docket_date, docket_loc, docket_to_loc, docket_pickup_town, docket_dly_town, docket_pay_type,
            lane, docket_tot_pkgs, docket_act_wt, cnor_name, cnee_name,
            to_char(dest_arr, 'YYYY-MM-DD') AS dest_arr,
            to_char(dly_date, 'YYYY-MM-DD') AS dly_date,
@@ -1686,7 +1701,7 @@ const REVENUE_SQL = `
         to_char(MIN(h.invoice_date)::date, 'YYYY-MM-DD') AS invoice_date
       FROM sss.sst_invoice_dtl dtl
       JOIN sss.sst_invoice_hdr h
-        ON CAST(h.invoice_no AS INTEGER) = CAST(dtl.invoice_no AS INTEGER)
+        ON UPPER(TRIM(h.invoice_no::text)) = UPPER(TRIM(dtl.invoice_no::text))
        AND CAST(h.invoice_date AS DATE) = CAST(dtl.invoice_date AS DATE)
        AND UPPER(TRIM(h.loc_code::text)) = UPPER(TRIM(dtl.invoice_loc::text))
       WHERE dtl.docket_no = d.docket_no

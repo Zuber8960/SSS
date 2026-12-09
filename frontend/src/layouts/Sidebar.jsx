@@ -14,6 +14,7 @@ import ShieldIcon from "@mui/icons-material/Shield";
 import SecurityIcon from "@mui/icons-material/Security";
 import BusinessIcon from "@mui/icons-material/Business";
 import ApartmentIcon from "@mui/icons-material/Apartment";
+import AccountBalanceIcon from "@mui/icons-material/AccountBalance";
 import GroupIcon from "@mui/icons-material/Group";
 import DomainIcon from "@mui/icons-material/Domain";
 import MenuBookIcon from "@mui/icons-material/MenuBook";
@@ -36,6 +37,7 @@ import SystemUpdateAltIcon from "@mui/icons-material/SystemUpdateAlt";
 import UnarchiveIcon from "@mui/icons-material/Unarchive";
 import ListAltIcon from "@mui/icons-material/ListAlt";
 import RequestQuoteIcon from "@mui/icons-material/RequestQuote";
+import PaymentsIcon from "@mui/icons-material/Payments";
 import QueryStatsIcon from "@mui/icons-material/QueryStats";
 import ZoneIcon from "@mui/icons-material/Map";
 import BuildIcon from "@mui/icons-material/Build";
@@ -141,6 +143,7 @@ export default function Sidebar({ isMobileOpen, onToggleMobile }) {
         setOpenFleet(false);
       },
       children: [
+        { path: "/masters/account", label: "Account Master", icon: <AccountBalanceIcon /> },
         ...(isLogipodTenant() ? [] : [{ path: "/masters/company", label: "Company Master", icon: <ApartmentIcon /> }]),
         { path: "/masters/division",         label: "Division Master",   icon: <CategoryIcon /> },
         { path: "/masters/location",         label: "Location Master",   icon: <LocationOnIcon /> },
@@ -175,6 +178,7 @@ export default function Sidebar({ isMobileOpen, onToggleMobile }) {
         { path: "/transaction/hire-voucher",     label: "Hire Voucher",    icon: <ReceiptLongIcon /> },
         { path: "/transaction/manifest-unloading", label: "Manifest Unloading", icon: <UnarchiveIcon /> },
         { path: "/transaction/customer-bill", label: "Customer Bill", icon: <ReceiptLongIcon /> },
+        { path: "/transaction/credit-note", label: "Credit Note", icon: <ReceiptLongIcon /> },
         { path: "/transaction/money-receipt", label: "Money Receipt", icon: <RequestQuoteIcon /> },
         { path: "/transaction/bill-adjustment", label: "Bill Adjustment", icon: <SwapHorizIcon /> },
         { path: "/transaction/delivery-update", label: "Delivery Update", icon: <SystemUpdateAltIcon /> },
@@ -221,6 +225,7 @@ export default function Sidebar({ isMobileOpen, onToggleMobile }) {
         { path: "/reports/manifest-report", label: "Manifest Report", icon: <UnarchiveIcon /> },
         { path: "/reports/hire-voucher-report", label: "Hire Voucher Report", icon: <ReceiptLongIcon /> },
         { path: "/reports/invoice-report", label: "Invoice Report", icon: <RequestQuoteIcon /> },
+        { path: "/reports/receipt-report", label: "Receipt Report", icon: <PaymentsIcon /> },
         { path: "/reports/customer-mis", label: isLogipodTenant() ? "CUST MIS" : "Toyota MIS", icon: <QueryStatsIcon /> },
         { path: "/reports/eway-bill-extend", label: "Extend EWB Validity", icon: <SystemUpdateAltIcon /> },
       ],

@@ -49,6 +49,7 @@ import {
   validateLocalDelivery,
   fetchLocalPickupDockets,
   fetchLocalDeliveryDockets,
+  fetchManifestedDockets,
 } from "../../utils/cnsValidation";
 
 // ✅ Detail Table Columns (Dockets inside Manifest)
@@ -229,13 +230,15 @@ export default function ManifestPage() {
       return false;
     }
 
+    const exclude = mode === "edit" && originalKey.current ? originalKey.current : null;
+
     try {
       if (manifestType === "lp") {
         // LOCAL PICKUP: Check from sst_docket
         // DOCKET FROM LOC = MANIFEST FROM LOC
         // DOCKET FROM TOWN = MANIFEST FROM TOWN
         // AND (TOT_PKGS - DESP_PKGS) > 0
-        const result = await validateLocalPickup(docketNo, fromLoc, fromTown);
+        const result = await validateLocalPickup(docketNo, fromLoc, fromTown, exclude);
         if (!result?.valid) {
           showError(result?.message || `Docket ${docketNo} is not valid for Local Pickup at location ${fromLoc}`);
           return false;
@@ -245,7 +248,7 @@ export default function ManifestPage() {
         // LONG HAUL:
         // a) Check from sst_docket: DOCKET FROM LOC = MANIFEST FROM LOC, DOCKET FROM TOWN = MANIFEST FROM TOWN, (TOT_PKGS - DESP_PKGS) > 0
         // b) Check from sst_unloading_dtl: unld_loc_code = MANIFEST FROM LOC and (pkgs_received - desp_pkgs) > 0
-        const result = await validateLongHaul(docketNo, fromLoc, fromTown);
+        const result = await validateLongHaul(docketNo, fromLoc, fromTown, exclude);
         if (!result?.valid) {
           showError(result?.message || `Docket ${docketNo} is not valid for Long Haul at location ${fromLoc}`);
           return false;
@@ -259,7 +262,7 @@ export default function ManifestPage() {
           showError("Please select To Location and To Town for Local Delivery validation");
           return false;
         }
-        const result = await validateLocalDelivery(docketNo, fromLoc, toLoc, toTown);
+        const result = await validateLocalDelivery(docketNo, fromLoc, toLoc, toTown, fromTown, exclude);
         if (!result?.valid) {
           showError(result?.message || `Docket ${docketNo} is not valid for Local Delivery at location ${fromLoc}`);
           return false;
@@ -417,6 +420,10 @@ export default function ManifestPage() {
       let filtered = [];
 
       if (form.manifest_type === "ld") {
+        if (!form.from_town) {
+          showError("Please select From Town for Local Delivery");
+          return;
+        }
         if (!form.to_loc || !form.to_town) {
           showError("Please select To Location and To Town for Local Delivery");
           return;
@@ -425,7 +432,8 @@ export default function ManifestPage() {
           form.from_loc,
           form.to_loc,
           form.to_town,
-          form.manifest_date
+          form.manifest_date,
+          form.from_town
         );
         filtered = (Array.isArray(rows) ? rows : []).filter((d) => !existingNos.has(d.docket_no));
       } else if (form.manifest_type === "lp") {
@@ -440,11 +448,20 @@ export default function ManifestPage() {
         );
         filtered = (Array.isArray(rows) ? rows : []).filter((d) => !existingNos.has(d.docket_no));
       } else {
+        if (!form.from_town) {
+          showError("Please select From Town for Long Haul");
+          return;
+        }
+        const manifested = new Set(
+          (await fetchManifestedDockets(form.from_loc, form.from_town)).map((no) => String(no).trim().toUpperCase())
+        );
         const allDockets = await fetchAllDockets(true);
         const docketList = Array.isArray(allDockets) ? allDockets : [];
         const manifestDate = new Date(form.manifest_date);
         filtered = docketList.filter((d) => {
           if ((d.docket_loc || "").toLowerCase() !== form.from_loc.toLowerCase()) return false;
+          if ((d.docket_pickup_town || "").trim().toUpperCase() !== form.from_town.trim().toUpperCase()) return false;
+          if (manifested.has(String(d.docket_no || "").trim().toUpperCase()) && !existingNos.has(d.docket_no)) return false;
           if (d.docket_date) {
             const docketDate = new Date(d.docket_date.substring(0, 10));
             if (docketDate > manifestDate) return false;

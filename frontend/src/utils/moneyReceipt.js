@@ -1,5 +1,8 @@
 import Api from '../services/Api';
 
+export const fetchAllReceipts = () =>
+  Api.get('/moneyReceipt').then((r) => r.data.data || []);
+
 export const fetchMrBanks = () =>
   Api.get('/moneyReceipt/banks').then((r) => r.data.data || []);
 

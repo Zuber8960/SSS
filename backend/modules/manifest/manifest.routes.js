@@ -113,7 +113,7 @@ router.post('/', async (req, res) => {
       data: { mnf_no: result.mnf_no }
     });
   } catch (err) {
-    res.status(500).json({
+    res.status(err.status || 500).json({
       success: false,
       message: err.message
     });
@@ -140,12 +140,15 @@ router.put('/:no/:loc/:date', async (req, res) => {
     // Update details (delete all + re-insert). Packages already on this
     // manifest are released before the ticked dockets are written again.
     if (details && details.length > 0) {
-      await ManifestController.updateManifestDetails(keys, details, req.tenant_id);
+      await ManifestController.updateManifestDetails(keys, details, req.tenant_id, {
+        fromLoc: header?.mnf_loc || saved.mnf_loc,
+        fromTown: header?.mnf_from_town ?? saved.mnf_from_town,
+      });
     }
 
     res.json({ success: true, message: 'Manifest updated successfully' });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    res.status(err.status || 500).json({ success: false, message: err.message });
   }
 });
 
@@ -183,16 +186,18 @@ router.get('/tracking/:vehicleNo', async (req, res) => {
 router.delete('/:no/:loc/:date', async (req, res) => {
   const trx = await db.transaction();
   try {
-     const { tenant_id } = req;
     const { no, loc, date } = req.params;
-    await ManifestController.deleteManifest({
-      mnf_no: no, mnf_loc: loc, mnf_date: date, tenant_id
-    }, trx);
+    const saved = await ManifestController.findManifestHeader(no, loc, date, trx, req.tenant_id);
+    if (!saved || Number(saved.record_status) === 1) {
+      await trx.rollback();
+      return res.status(404).json({ success: false, message: 'Manifest not found' });
+    }
+    await ManifestController.deleteManifest(saved, trx, req.tenant_id);
     await trx.commit();
-    res.json({ success: true, message: 'Manifest deleted successfully' });
+    res.json({ success: true, message: 'Manifest and its unloading entries were deleted' });
   } catch (err) {
     await trx.rollback();
-    res.status(500).json({ success: false, message: err.message });
+    res.status(err.status || 500).json({ success: false, message: err.message });
   }
 });
 

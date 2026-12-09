@@ -10,6 +10,7 @@ import MenuPage from "./pages/admin/MenuPage";
 import UserRolePage from "./pages/admin/UserRolePage";
 import RoleMenuPage from "./pages/admin/RoleMenuPage";
 import CompanyPage from "./pages/masters/CompanyPage";
+import AccountMasterPage from "./pages/masters/AccountMasterPage";
 import DivisionPage from "./pages/masters/DivisionPage";
 import LocationPage from "./pages/masters/LocationPage";
 import BusinessPartnerPage from "./pages/masters/BusinessPartnerPage";
@@ -36,6 +37,7 @@ import DocketPreAlloc from "./pages/transaction/DocketPreAlloc";
 import DeliveryUpdate from "./pages/reports/DeliveryUpdate";
 import DocketReport from "./pages/reports/DocketReport";
 import InvoiceReport from "./pages/reports/InvoiceReport";
+import ReceiptReport from "./pages/reports/ReceiptReport";
 import ManifestReport from "./pages/reports/ManifestReport";
 import HireVoucherReport from "./pages/reports/HireVoucherReport";
 import CustomerMIS from "./pages/reports/CustomerMIS";
@@ -43,6 +45,7 @@ import EwayBillExtend from "./pages/reports/EwayBillExtend";
 import CustomerBill from "./pages/transaction/CustomerBill";
 import MoneyReceipt from "./pages/transaction/MoneyReceipt";
 import BillAdjustment from "./pages/transaction/BillAdjustment";
+import CreditNote from "./pages/transaction/CreditNote";
 import { isAuthenticated } from "./utils/authService";
 import { useMenuAccess } from "./utils/accessControl";
 import DistanceCalculator from "./pages/dev/DistanceCalculator";
@@ -64,6 +67,7 @@ const appRoutes = [
   { path: "/admin/user-role", element: <UserRolePage />, protected: true },
   { path: "/admin/role-menu", element: <RoleMenuPage />, protected: true },
   { path: "/masters/company", element: <CompanyPage />, protected: true },
+  { path: "/masters/account", element: <AccountMasterPage />, protected: true },
   { path: "/masters/division", element: <DivisionPage />, protected: true },
   { path: "/masters/location", element: <LocationPage />, protected: true },
   { path: "/masters/business-partner", element: <BusinessPartnerPage />, protected: true },
@@ -87,12 +91,14 @@ const appRoutes = [
   { path: "/transaction/customer-bill", element: <CustomerBill />, protected: true },
   { path: "/transaction/money-receipt", element: <MoneyReceipt />, protected: true },
   { path: "/transaction/bill-adjustment", element: <BillAdjustment />, protected: true },
+  { path: "/transaction/credit-note", element: <CreditNote />, protected: true },
   { path: "/transaction/bill-submission", element: <BillSubmissionPage />, protected: true },
   { path: "/transaction/job-card-creation", element: <JobCardCreationPage />, protected: true },
   { path: "/transaction/job-approval", element: <JobApprovalPage />, protected: true },
   { path: "/transaction/delivery-update", element: <DeliveryUpdate />, protected: true },
   { path: "/reports/docket-report", element: <DocketReport />, protected: true },
   { path: "/reports/invoice-report", element: <InvoiceReport />, protected: true },
+  { path: "/reports/receipt-report", element: <ReceiptReport />, protected: true },
   { path: "/reports/manifest-report", element: <ManifestReport />, protected: true },
   { path: "/reports/hire-voucher-report", element: <HireVoucherReport />, protected: true },
   { path: "/reports/customer-mis", element: <CustomerMIS />, protected: true },

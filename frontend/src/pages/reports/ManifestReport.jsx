@@ -5,17 +5,22 @@ import useAlert from "../../components/common/UseAlert";
 import CommonAlertDialog from "../../components/common/CommonAlertDialog";
 import useLoading from "../../components/common/UseLoading";
 import LoadingOverlay from "../../components/common/LoadingOverlay";
-import { fetchAllManifests, fetchManifestByNo } from "../../utils/manifest";
+import { fetchAllManifests, fetchManifestByNo, deleteManifest } from "../../utils/manifest";
 import { fetchAllLocations } from "../../utils/locationMaster";
 import { printManifest } from "../../components/common/ManifestPrint";
-import { RefreshIcon, PrintIcon, ExportIcon, CloseIcon } from "../../components/common/icons";
+import { RefreshIcon, PrintIcon, ExportIcon, CloseIcon, DeleteIcon } from "../../components/common/icons";
 import { IconButton, Tooltip, Button, TextField, Autocomplete, Menu, MenuItem, ListItemIcon, ListItemText } from "@mui/material";
 import ArrowDropDownIcon from "@mui/icons-material/ArrowDropDown";
 import moment from "moment";
 import { getDateFormat } from "../../utils/tenantService";
 
 const manifestColumns = [
-  { key: "mnf_no", label: "Manifest No", minWidth: 110 },
+  {
+    key: "mnf_no",
+    label: "Manifest No",
+    minWidth: 110,
+    sortComparator: (a, b) => (Number(a) || 0) - (Number(b) || 0),
+  },
   { key: "mnf_date", label: "Manifest Date", minWidth: 100 },
   { key: "from_label", label: "From", minWidth: 140 },
   { key: "to_label", label: "To", minWidth: 140 },
@@ -64,7 +69,7 @@ const fmtWt = (v) => {
 const manifestTypeLabels = { lp: "Local Pickup", lh: "Long Haul", ld: "Local Delivery" };
 
 export default function ManifestReport() {
-  const { dialog, closeAlert, showError, showSuccess } = useAlert();
+  const { dialog, closeAlert, showError, showSuccess, showWarning } = useAlert();
   const { isLoading, showLoading, hideLoading } = useLoading();
 
   const [manifestRaw, setManifestRaw] = useState([]);
@@ -113,6 +118,7 @@ export default function ManifestReport() {
       .map((m) => ({
         ...m,
         id: (m.mnf_no || "") + "_" + (m.mnf_loc || "") + "_" + (m.mnf_date || ""),
+        mnf_date_raw: m.mnf_date,
         mnf_date: toDate(m.mnf_date),
         mnf_no_of_dwb: fmtNum(m.mnf_no_of_dwb),
         mnf_no_of_pkgs: fmtNum(m.mnf_no_of_pkgs),
@@ -136,6 +142,12 @@ export default function ManifestReport() {
         if (q && !["mnf_no","from_label","to_label","mnf_type_label","desp_veh_no","loaded_by","driver_mobile","mnf_from_town","mnf_to_town","aud_user"]
           .some((k) => String(row[k] ?? "").toLowerCase().includes(q))) return false;
         return true;
+      })
+      .sort((a, b) => {
+        const ad = moment(a.mnf_date_raw).valueOf() || 0;
+        const bd = moment(b.mnf_date_raw).valueOf() || 0;
+        if (bd !== ad) return bd - ad;
+        return (Number(b.mnf_no) || 0) - (Number(a.mnf_no) || 0);
       });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [manifestRaw, searchText, fFromLoc, fToLoc, fType, dFrom, dTo, lMap]);
@@ -164,6 +176,26 @@ export default function ManifestReport() {
     a.href = url; a.download = `manifest_report_${moment().format("YYYYMMDD_HHmmss")}.csv`;
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
     URL.revokeObjectURL(url); showSuccess("Export started");
+  };
+
+  const handleDelete = () => {
+    if (!selectedRow) { showError("Please select a manifest to delete"); return; }
+    showWarning(
+      "Delete Manifest",
+      `Delete manifest ${selectedRow.mnf_no}? This also removes its unloading and puts the dispatched packages back.`,
+      async () => {
+        try {
+          showLoading();
+          await deleteManifest(selectedRow.mnf_no, selectedRow.mnf_loc, selectedRow.mnf_date_raw);
+          showSuccess(`Manifest ${selectedRow.mnf_no} deleted`);
+          refresh();
+        } catch (e) {
+          showError(e.message || "Failed to delete manifest");
+        } finally {
+          hideLoading();
+        }
+      }
+    );
   };
 
   const handlePrint = async (withDetails) => {
@@ -274,6 +306,13 @@ export default function ManifestReport() {
             </div>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <Button
+              variant="contained"
+              startIcon={<DeleteIcon />}
+              onClick={handleDelete}
+              sx={{ background: "linear-gradient(135deg, #dc2626, #b91c1c)", "&:hover": { background: "linear-gradient(135deg, #b91c1c, #991b1b)" }, textTransform: "none", fontWeight: 600, borderRadius: 2 }}>
+              Delete
+            </Button>
             <Button
               variant="contained"
               endIcon={<ArrowDropDownIcon />}

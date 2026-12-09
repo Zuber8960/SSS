@@ -2,6 +2,15 @@ const express = require('express');
 const router = express.Router();
 const ctrl = require('./moneyReceipt.controller');
 
+router.get('/', async (req, res) => {
+  try {
+    const data = await ctrl.getAllReceipts(req.tenant_id);
+    res.json({ success: true, data });
+  } catch (e) {
+    res.status(500).json({ success: false, message: e.message });
+  }
+});
+
 router.get('/banks', async (req, res) => {
   try {
     const data = await ctrl.listBanks();

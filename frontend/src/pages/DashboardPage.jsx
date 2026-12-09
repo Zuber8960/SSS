@@ -12,6 +12,7 @@ import {
 import CloseIcon from "@mui/icons-material/Close";
 import moment from "moment";
 import { getDateFormat } from "../utils/tenantService";
+import { docketLocations } from "../utils/tbbLocations";
 import "../styles/MasterPage.css";
 
 const COLORS = {
@@ -188,6 +189,7 @@ const inTransitDocketColumns = [
   { key: "docket_pickup_town",label: "From Town",    minWidth: 120 },
   { key: "docket_to_loc",     label: "To Loc",       minWidth: 100 },
   { key: "docket_dly_town",   label: "To Town",      minWidth: 120 },
+  { key: "locations", label: "Locations", minWidth: 160, align: "left", render: (row) => docketLocations(row.docket_loc, row.docket_to_loc, row.docket_pay_type) },
   { key: "docket_pay_type",   label: "Pay Type",     minWidth: 90  },
   { key: "docket_tot_pkgs",   label: "Pkgs",         minWidth: 70  },
   { key: "docket_act_wt",     label: "Wt",           minWidth: 80  },
