@@ -29,6 +29,8 @@ const customerBillRoutes = require("../modules/customerBill/customerBill.routes"
 const moneyReceiptRoutes = require("../modules/moneyReceipt/moneyReceipt.routes");
 const billAdjustmentRoutes = require("../modules/billAdjustment/billAdjustment.routes");
 const creditNoteRoutes = require("../modules/creditNote/creditNote.routes");
+const expenseVoucherRoutes = require("../modules/expenseVoucher/expenseVoucher.routes");
+const bankAccountRoutes = require("../modules/bankAccount/bankAccount.routes");
 const customerMisRoutes = require("../modules/customerMis/customerMis.routes");
 const cnsRoutes = require("../modules/manifest/cns.routes");
 const dashboardRoutes = require("../modules/dashboard/dashboard.routes");
@@ -396,6 +398,8 @@ router.use('/customerBill', authMiddleware, customerBillRoutes);
 router.use('/moneyReceipt', authMiddleware, moneyReceiptRoutes);
 router.use('/billAdjustment', authMiddleware, billAdjustmentRoutes);
 router.use('/creditNote', authMiddleware, creditNoteRoutes);
+router.use('/expenseVoucher', authMiddleware, expenseVoucherRoutes);
+router.use('/bankAccount', authMiddleware, bankAccountRoutes);
 router.use('/customerMis', authMiddleware, customerMisRoutes);
 router.use('/cns', authMiddleware, cnsRoutes);
 router.use('/dashboard', authMiddleware, dashboardRoutes);

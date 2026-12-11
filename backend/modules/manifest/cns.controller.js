@@ -13,8 +13,9 @@ const activeManifestJoin = function () {
     .andOn('mh.mnf_date', '=', 'md.mnf_date');
 };
 
-/* A docket may leave a location and town only once, whatever the manifest type. */
-const excludeAlreadyManifestedFrom = (qb, docketNoExpr, fromLoc, fromTown) =>
+/* Pickup and line haul may leave a location and town only once.
+   A local delivery is a later trip, so it is blocked only by another local delivery. */
+const excludeAlreadyManifestedFrom = (qb, docketNoExpr, fromLoc, fromTown, manifestType) =>
   qb.whereNotExists(function () {
     this.select(db.raw('1'))
       .from({ md: 'sss.sst_mnf_dtl' })
@@ -27,9 +28,12 @@ const excludeAlreadyManifestedFrom = (qb, docketNoExpr, fromLoc, fromTown) =>
       .andWhere(function () {
         this.where('mh.record_status', 0).orWhereNull('mh.record_status');
       });
+    if (manifestType) {
+      this.whereRaw("LOWER(TRIM(COALESCE(mh.mnf_type, ''))) = LOWER(TRIM(?))", [manifestType]);
+    }
   });
 
-const findManifestAtLocationTown = async ({ docketNo, fromLoc, fromTown, tenantId, exclude, trx = db }) => {
+const findManifestAtLocationTown = async ({ docketNo, fromLoc, fromTown, tenantId, exclude, manifestType, trx = db }) => {
   const query = trx('sss.sst_mnf_dtl as md')
     .innerJoin('sss.sst_mnf_hdr as mh', function () {
       this.on('mh.mnf_no', '=', 'md.mnf_no')
@@ -42,6 +46,9 @@ const findManifestAtLocationTown = async ({ docketNo, fromLoc, fromTown, tenantI
     .andWhere(function () {
       this.where('mh.record_status', 0).orWhereNull('mh.record_status');
     });
+  if (manifestType) {
+    query.whereRaw("LOWER(TRIM(COALESCE(mh.mnf_type, ''))) = LOWER(TRIM(?))", [manifestType]);
+  }
   applyTenant(query, 'mh.tenant_id', tenantId);
   if (exclude?.mnf_no) {
     query.whereNot(function () {
@@ -191,7 +198,7 @@ const validateLongHaul = async ({ docketNo, fromLoc, fromTown, tenantId, exclude
  */
 const LOCAL_DELIVERY_COLUMNS = [
   'ud.docket_no',
-  'ud.docket_date',
+  db.raw('COALESCE(d.docket_date, ud.docket_date) as docket_date'),
   'ud.docket_from_loc',
   'ud.unld_loc_code',
   'ud.docket_to_loc',
@@ -218,11 +225,11 @@ const localDeliveryBaseQuery = ({ fromLoc, fromTown, toLoc, toTown, tenantId }) 
     .whereRaw('(COALESCE(ud.pkgs_received, 0) - COALESCE(ud.desp_pkgs, 0)) > 0')
     .select(LOCAL_DELIVERY_COLUMNS);
   applyTenant(q, 'd.tenant_id', tenantId);
-  return excludeAlreadyManifestedFrom(q, 'ud.docket_no::text', fromLoc, fromTown || '');
+  return excludeAlreadyManifestedFrom(q, 'ud.docket_no::text', fromLoc, fromTown || '', 'ld');
 };
 
 const validateLocalDelivery = async ({ docketNo, fromLoc, fromTown, toLoc, toTown, tenantId, exclude }) => {
-  const duplicate = await rejectIfAlreadyManifested({ docketNo, fromLoc, fromTown: fromTown || '', tenantId, exclude });
+  const duplicate = await rejectIfAlreadyManifested({ docketNo, fromLoc, fromTown: fromTown || '', tenantId, exclude, manifestType: 'ld' });
   if (duplicate) return duplicate;
   const result = await localDeliveryBaseQuery({ fromLoc, fromTown, toLoc, toTown, tenantId })
     .andWhere('ud.docket_no', docketNo)

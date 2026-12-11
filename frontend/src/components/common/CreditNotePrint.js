@@ -12,6 +12,25 @@ const fmt = (v) => {
   return Number.isFinite(n) ? n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "0.00";
 };
 
+const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+
+const num = (v) => {
+  const n = parseFloat(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+// The goods invoice amount is GST-inclusive. Split it at the GST rate charged on the docket.
+const invoiceSplit = (gross, line) => {
+  const total = round2(num(gross));
+  if (!total) return { taxable: "", gst: "", total: "" };
+  const base = num(line?.freight);
+  const gstAmt = num(line?.billed_gst);
+  const rate = base > 0.009 ? gstAmt / base : 0.18;
+  const taxable = rate > 0 ? Math.round(total / (1 + rate)) : Math.round(total);
+  const tax = round2(total - taxable);
+  return { taxable, gst: tax, total };
+};
+
 const REASONS = {
   "01": "Taxable value charged in excess",
   "02": "Tax charged in excess",
@@ -30,26 +49,56 @@ export function printCreditNote({ header, details, supplier }) {
   const logoUrl = getTenantConfig()?.logo_url || "";
   const logoSrc = logoUrl ? encodeURI(logoUrl) : "";
   const reason = h.reason_label || REASONS[h.reason_code] || h.reason_code || "";
-  const compensationOf = (r) => {
-    const n = parseFloat(r.total_amt) - parseFloat(r.taxable_amt) - parseFloat(r.cgst_amt) - parseFloat(r.sgst_amt) - parseFloat(r.igst_amt);
-    return Number.isFinite(n) ? Math.max(0, Math.round(n * 100) / 100) : 0;
+  const colCount = 7;
+  let sumTaxable = 0;
+  let sumGst = 0;
+  let sumTotal = 0;
+  const invoiceLines = (r) => {
+    if (Array.isArray(r.invoices) && r.invoices.length) return r.invoices;
+    if (!r.inv_nos && (r.inv_value === "" || r.inv_value == null)) return [{ inv_no: "", inv_date: "", inv_value: "" }];
+    return [{ inv_no: r.inv_nos || "", inv_date: r.inv_dates || "", inv_value: r.inv_value }];
   };
-  const showCompensation = lines.some((r) => compensationOf(r) > 0.009);
-  const compensationTotal = lines.reduce((s, r) => s + compensationOf(r), 0);
-  const rows = lines.map((r, i) => `
+  let sr = 0;
+  const rows = lines.map((r) => {
+    sr += 1;
+    const docketSr = sr;
+    const invoiceRows = invoiceLines(r).map((inv) => {
+      sr += 1;
+      const split = inv.inv_value === "" || inv.inv_value == null
+        ? { taxable: 0, gst: 0, total: 0 }
+        : invoiceSplit(inv.inv_value, r);
+      sumTaxable = round2(sumTaxable + split.taxable);
+      sumGst = round2(sumGst + split.gst);
+      sumTotal = round2(sumTotal + split.total);
+      return `
+    <tr class="inv-row">
+      <td>${sr}</td>
+      <td>${esc(inv.inv_no || "")}</td>
+      <td>${esc(inv.inv_date || "")}</td>
+      <td class="num">${fmt(split.taxable)}</td>
+      <td class="num">${fmt(split.gst)}</td>
+      <td class="num">${fmt(split.total)}</td>
+      <td>${esc(r.remarks || "")}</td>
+    </tr>`;
+    }).join("");
+    const docketTaxable = num(r.freight);
+    const docketGst = num(r.billed_gst);
+    const docketTotal = num(r.billed_amt);
+    sumTaxable = round2(sumTaxable + docketTaxable);
+    sumGst = round2(sumGst + docketGst);
+    sumTotal = round2(sumTotal + docketTotal);
+    return `
     <tr>
-      <td>${i + 1}</td>
+      <td>${docketSr}</td>
       <td>${esc(r.docket_no)}</td>
       <td>${esc(r.docket_date || "")}</td>
-      <td>${esc(r.description || "")}</td>
+      <td class="num">${fmt(docketTaxable)}</td>
+      <td class="num">${fmt(docketGst)}</td>
+      <td class="num">${fmt(docketTotal)}</td>
       <td>${esc(r.remarks || "")}</td>
-      <td class="num">${fmt(r.taxable_amt)}</td>
-      <td class="num">${fmt(r.cgst_amt)}</td>
-      <td class="num">${fmt(r.sgst_amt)}</td>
-      <td class="num">${fmt(r.igst_amt)}</td>
-      ${showCompensation ? `<td class="num">${fmt(compensationOf(r))}</td>` : ""}
-      <td class="num">${fmt(r.total_amt)}</td>
-    </tr>`).join("");
+    </tr>
+    ${invoiceRows}`;
+  }).join("");
   const html = `<!DOCTYPE html>
 <html><head><meta charset="utf-8"/><title>Credit Note ${esc(h.cn_no)}</title>
 <style>
@@ -76,10 +125,11 @@ export function printCreditNote({ header, details, supplier }) {
   .box { display: flex; gap: 16px; margin-bottom: 12px; }
   .box > div { flex: 1; border: 1px solid #cbd5e1; padding: 8px 10px; }
   .box h2 { margin: 0 0 6px; font-size: 11px; color: #0369a1; }
-  table { width: 100%; border-collapse: collapse; margin-top: 8px; }
-  th, td { border: 1px solid #cbd5e1; padding: 4px 6px; vertical-align: top; }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 9px; }
+  th, td { border: 1px solid #cbd5e1; padding: 3px 4px; vertical-align: top; }
   th { background: #f1f5f9; text-align: left; }
   .num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr.inv-row td { background: #f8fafc; font-size: 10px; }
   .totals { width: 320px; margin-left: auto; margin-top: 8px; }
   .sign { margin-top: 36px; text-align: right; }
   .muted { color: #64748b; }
@@ -125,19 +175,17 @@ export function printCreditNote({ header, details, supplier }) {
   <table>
     <thead>
       <tr>
-        <th>Sr</th><th>Docket</th><th>Date</th><th>Description</th><th>Remarks</th>
-        <th class="num">Taxable</th><th class="num">CGST</th><th class="num">SGST</th><th class="num">IGST</th>${showCompensation ? `<th class="num">Material compensation</th>` : ""}<th class="num">Total</th>
+        <th>Sr</th><th>Docket/Inv No</th><th>Date</th>
+        <th class="num">Docket/Inv Taxable</th><th class="num">GST</th><th class="num">Total</th>
+        <th>Remarks</th>
       </tr>
     </thead>
-    <tbody>${rows || `<tr><td colspan="${showCompensation ? 11 : 10}">No lines</td></tr>`}</tbody>
+    <tbody>${rows || `<tr><td colspan="${colCount}">No lines</td></tr>`}</tbody>
   </table>
   <table class="totals">
-    <tr><td>Taxable value</td><td class="num">${fmt(h.taxable_amt)}</td></tr>
-    <tr><td>CGST</td><td class="num">${fmt(h.cgst_amt)}</td></tr>
-    <tr><td>SGST</td><td class="num">${fmt(h.sgst_amt)}</td></tr>
-    <tr><td>IGST</td><td class="num">${fmt(h.igst_amt)}</td></tr>
-    ${showCompensation ? `<tr><td>Material compensation</td><td class="num">${fmt(compensationTotal)}</td></tr>` : ""}
-    <tr><td><strong>Credit note total</strong></td><td class="num"><strong>${fmt(h.total_amt)}</strong></td></tr>
+    <tr><td>Taxable value</td><td class="num">${fmt(sumTaxable)}</td></tr>
+    <tr><td>GST</td><td class="num">${fmt(sumGst)}</td></tr>
+    <tr><td><strong>Total</strong></td><td class="num"><strong>${fmt(sumTotal)}</strong></td></tr>
   </table>
   <p class="muted">This credit note reduces the taxable value and tax of the original tax invoice. It reduces the amount receivable from the customer.</p>
   <div class="sign">For ${esc(sup.company_name || "CARGOYAAN XPRESS PRIVATE LTD")}<br/><br/><br/>Authorised signatory</div>

@@ -170,7 +170,7 @@ const barTick = (item) => item.tick || BAR_TICK[item.label] || item.label;
 
 const barValue = (item) => {
   const shown = item.display != null ? String(item.display).replace(/₹/g, "") : "";
-  if (shown && shown.length <= 8) return shown;
+  if (shown) return shown;
   const n = Number(item.value) || 0;
   if (Math.abs(n) >= 100000) return `${(n / 100000).toFixed(1)}L`;
   if (Math.abs(n) >= 1000) return `${Math.round(n / 1000)}k`;
@@ -522,8 +522,7 @@ function VendorTable({ rows, onOpen }) {
     }
     const sum = rows.reduce((total, row) => total + numOf(row[key]), 0);
     if (!isAmount(key)) return sum.toLocaleString("en-IN");
-    if (!sum) return "0";
-    return `${sum.toFixed(1)}L`;
+    return Math.round(sum).toLocaleString("en-IN");
   };
   return (
     <div className="ovCustScroll" ref={scrollRef}>

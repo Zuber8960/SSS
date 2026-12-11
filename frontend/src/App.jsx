@@ -11,6 +11,7 @@ import UserRolePage from "./pages/admin/UserRolePage";
 import RoleMenuPage from "./pages/admin/RoleMenuPage";
 import CompanyPage from "./pages/masters/CompanyPage";
 import AccountMasterPage from "./pages/masters/AccountMasterPage";
+import BankAccountPage from "./pages/masters/BankAccountPage";
 import DivisionPage from "./pages/masters/DivisionPage";
 import LocationPage from "./pages/masters/LocationPage";
 import BusinessPartnerPage from "./pages/masters/BusinessPartnerPage";
@@ -46,6 +47,7 @@ import CustomerBill from "./pages/transaction/CustomerBill";
 import MoneyReceipt from "./pages/transaction/MoneyReceipt";
 import BillAdjustment from "./pages/transaction/BillAdjustment";
 import CreditNote from "./pages/transaction/CreditNote";
+import ExpenseVoucher from "./pages/transaction/ExpenseVoucher";
 import { isAuthenticated } from "./utils/authService";
 import { useMenuAccess } from "./utils/accessControl";
 import DistanceCalculator from "./pages/dev/DistanceCalculator";
@@ -68,6 +70,7 @@ const appRoutes = [
   { path: "/admin/role-menu", element: <RoleMenuPage />, protected: true },
   { path: "/masters/company", element: <CompanyPage />, protected: true },
   { path: "/masters/account", element: <AccountMasterPage />, protected: true },
+  { path: "/masters/bank-account", element: <BankAccountPage />, protected: true },
   { path: "/masters/division", element: <DivisionPage />, protected: true },
   { path: "/masters/location", element: <LocationPage />, protected: true },
   { path: "/masters/business-partner", element: <BusinessPartnerPage />, protected: true },
@@ -92,6 +95,7 @@ const appRoutes = [
   { path: "/transaction/money-receipt", element: <MoneyReceipt />, protected: true },
   { path: "/transaction/bill-adjustment", element: <BillAdjustment />, protected: true },
   { path: "/transaction/credit-note", element: <CreditNote />, protected: true },
+  { path: "/transaction/expense-voucher", element: <ExpenseVoucher />, protected: true },
   { path: "/transaction/bill-submission", element: <BillSubmissionPage />, protected: true },
   { path: "/transaction/job-card-creation", element: <JobCardCreationPage />, protected: true },
   { path: "/transaction/job-approval", element: <JobApprovalPage />, protected: true },

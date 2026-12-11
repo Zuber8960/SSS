@@ -162,6 +162,10 @@ const fmtL = (num) => {
   return `${(n / 100000).toFixed(1)}L`;
 };
 
+const fmtInr = (num) => Math.round(Number(num || 0)).toLocaleString('en-IN', {
+  maximumFractionDigits: 0,
+});
+
 const getDashboardOverview = async (tenant_id) => {
   const today = new Date().toISOString().split('T')[0];
 
@@ -536,7 +540,18 @@ const getDashboardOverview = async (tenant_id) => {
         vh.vha_date::date AS vdt,
         NULLIF(TRIM(vh.vehicle_regis_no), '') AS vehicle_regis_no,
         ROUND(COALESCE(vh.vha_total_amt, 0)::numeric, 2) AS total_amt,
-        ROUND(COALESCE(vh.vha_advance_total, 0)::numeric, 2) AS paid,
+        CASE
+          WHEN UPPER(TRIM(COALESCE(vh.vha_settled::text, ''))) = 'Y'
+            OR vh.vha_final_pay_date IS NOT NULL
+          THEN ROUND((COALESCE(vh.vha_total_amt, 0) - COALESCE(vh.vha_tds_amt, 0))::numeric, 2)
+          ELSE ROUND(COALESCE(vh.vha_advance_total, 0)::numeric, 2)
+        END AS paid,
+        CASE
+          WHEN UPPER(TRIM(COALESCE(vh.vha_settled::text, ''))) = 'Y'
+            OR vh.vha_final_pay_date IS NOT NULL
+          THEN 0
+          ELSE ROUND(COALESCE(vh.vha_balance_amt, 0)::numeric, 2)
+        END AS open_bal,
         ROUND(COALESCE(vh.vha_tds_amt, 0)::numeric, 2) AS deductions
       FROM sss.sst_vha_hdr vh
       CROSS JOIN bounds b
@@ -570,12 +585,15 @@ const getDashboardOverview = async (tenant_id) => {
         COUNT(DISTINCT h.vehicle_regis_no)::int AS engaged,
         COALESCE(SUM(h.total_amt) FILTER (WHERE h.vdt >= b.last_start AND h.vdt < b.month_start), 0) AS last_hire,
         COALESCE(SUM(h.paid) FILTER (WHERE h.vdt >= b.last_start AND h.vdt < b.month_start), 0) AS last_paid,
+        COALESCE(SUM(h.open_bal) FILTER (WHERE h.vdt >= b.last_start AND h.vdt < b.month_start), 0) AS last_balance,
         COALESCE(SUM(h.deductions) FILTER (WHERE h.vdt >= b.last_start AND h.vdt < b.month_start), 0) AS last_deductions,
         COALESCE(SUM(h.total_amt) FILTER (WHERE h.vdt >= b.month_start AND h.vdt <= b.today), 0) AS month_hire,
         COALESCE(SUM(h.paid) FILTER (WHERE h.vdt >= b.month_start AND h.vdt <= b.today), 0) AS month_paid,
+        COALESCE(SUM(h.open_bal) FILTER (WHERE h.vdt >= b.month_start AND h.vdt <= b.today), 0) AS month_balance,
         COALESCE(SUM(h.deductions) FILTER (WHERE h.vdt >= b.month_start AND h.vdt <= b.today), 0) AS month_deductions,
         COALESCE(SUM(h.total_amt) FILTER (WHERE h.vdt >= b.fy_start AND h.vdt <= b.today), 0) AS fy_hire,
         COALESCE(SUM(h.paid) FILTER (WHERE h.vdt >= b.fy_start AND h.vdt <= b.today), 0) AS fy_paid,
+        COALESCE(SUM(h.open_bal) FILTER (WHERE h.vdt >= b.fy_start AND h.vdt <= b.today), 0) AS fy_balance,
         COALESCE(SUM(h.deductions) FILTER (WHERE h.vdt >= b.fy_start AND h.vdt <= b.today), 0) AS fy_deductions
       FROM hdr h
       CROSS JOIN bounds b
@@ -597,9 +615,9 @@ const getDashboardOverview = async (tenant_id) => {
     SELECT
       h.vendor_name,
       h.engaged,
-      h.last_hire, h.last_paid, h.last_deductions,
-      h.month_hire, h.month_paid, h.month_deductions,
-      h.fy_hire, h.fy_paid, h.fy_deductions,
+      h.last_hire, h.last_paid, h.last_balance, h.last_deductions,
+      h.month_hire, h.month_paid, h.month_balance, h.month_deductions,
+      h.fy_hire, h.fy_paid, h.fy_balance, h.fy_deductions,
       COALESCE(t.last_trips, 0) AS last_trips,
       COALESCE(t.last_arrived, 0) AS last_arrived,
       COALESCE(t.month_trips, 0) AS month_trips,
@@ -623,10 +641,10 @@ const getDashboardOverview = async (tenant_id) => {
       [`${prefix}Safe`]: arrived,
       [`${prefix}Remarked`]: 0,
       [`${prefix}Trips`]: trips,
-      [`${prefix}Hire`]: fmtL(hire),
-      [`${prefix}Paid`]: fmtL(paid),
-      [`${prefix}Balance`]: fmtL(hire - paid),
-      [`${prefix}Deductions`]: fmtL(row[`${prefix}_deductions`]),
+      [`${prefix}Hire`]: fmtInr(hire),
+      [`${prefix}Paid`]: fmtInr(paid),
+      [`${prefix}Balance`]: fmtInr(row[`${prefix}_balance`]),
+      [`${prefix}Deductions`]: fmtInr(row[`${prefix}_deductions`]),
     };
   };
 
@@ -645,7 +663,7 @@ const getDashboardOverview = async (tenant_id) => {
       ...vendorPeriod('month', r),
       ...vendorPeriod('fy', r),
       total: Number(r.fy_hire || 0),
-      totalHire: fmtL(r.fy_hire),
+      totalHire: fmtInr(r.fy_hire),
       rating: `${rating} / 5`,
     };
   });

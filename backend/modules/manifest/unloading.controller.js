@@ -54,6 +54,20 @@ const saveUnloading = async (unloadingData, tenantId) => {
       }
     }
 
+    const docketNos = rows.map((row) => row.docket_no).filter(Boolean);
+    const docketDates = await trx('sss.sst_docket')
+      .whereIn('docket_no', docketNos)
+      .select('docket_no', 'docket_to_loc', trx.raw("to_char(docket_date, 'YYYY-MM-DD') as docket_date"));
+    const docketByNo = new Map(docketDates.map((row) => [String(row.docket_no).trim(), row]));
+    let manifestDate = null;
+    if (headerData.mnf_no) {
+      const headerDate = await trx('sss.sst_mnf_hdr')
+        .where({ mnf_no: headerData.mnf_no, record_status: 0 })
+        .select(trx.raw("to_char(mnf_date, 'YYYY-MM-DD') as mnf_date"))
+        .first();
+      manifestDate = headerDate?.mnf_date || null;
+    }
+
     for (const row of rows) {
       const docketQuery = trx('sss.sst_docket').where({ docket_no: row.docket_no });
       applyTenant(docketQuery, 'tenant_id', tenantId);
@@ -63,9 +77,10 @@ const saveUnloading = async (unloadingData, tenantId) => {
         err.status = 404;
         throw err;
       }
-      if (docket?.docket_to_loc) {
-        row.docket_to_loc = docket.docket_to_loc;
-      }
+      const stored = docketByNo.get(String(row.docket_no).trim());
+      if (stored?.docket_date) row.docket_date = stored.docket_date;
+      if (stored?.docket_to_loc) row.docket_to_loc = stored.docket_to_loc;
+      if (manifestDate) row.mnf_date = manifestDate;
     }
 
     const existing = await trx('sss.sst_unloading_dtl')

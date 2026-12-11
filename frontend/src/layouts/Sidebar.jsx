@@ -144,6 +144,7 @@ export default function Sidebar({ isMobileOpen, onToggleMobile }) {
       },
       children: [
         { path: "/masters/account", label: "Account Master", icon: <AccountBalanceIcon /> },
+        { path: "/masters/bank-account", label: "Bank Account", icon: <AccountBalanceIcon /> },
         ...(isLogipodTenant() ? [] : [{ path: "/masters/company", label: "Company Master", icon: <ApartmentIcon /> }]),
         { path: "/masters/division",         label: "Division Master",   icon: <CategoryIcon /> },
         { path: "/masters/location",         label: "Location Master",   icon: <LocationOnIcon /> },
@@ -180,6 +181,7 @@ export default function Sidebar({ isMobileOpen, onToggleMobile }) {
         { path: "/transaction/customer-bill", label: "Customer Bill", icon: <ReceiptLongIcon /> },
         { path: "/transaction/credit-note", label: "Credit Note", icon: <ReceiptLongIcon /> },
         { path: "/transaction/money-receipt", label: "Money Receipt", icon: <RequestQuoteIcon /> },
+        { path: "/transaction/expense-voucher", label: "Expense Voucher", icon: <ReceiptLongIcon /> },
         { path: "/transaction/bill-adjustment", label: "Bill Adjustment", icon: <SwapHorizIcon /> },
         { path: "/transaction/delivery-update", label: "Delivery Update", icon: <SystemUpdateAltIcon /> },
         { path: "/transaction/bill-submission", label: "Bill Submission", icon: <PostAddIcon /> },

@@ -1095,6 +1095,11 @@
 .ordMgmt--vend col.ovCustCol { width: 240px; }
 .ordMgmt--vend col.ovCustFig { width: 76px; }
 .ordMgmt--vend thead th { white-space: nowrap; }
+.ordMgmt--vend tbody .ordFig,
+.ordMgmt--vend tfoot td:not(:first-child) {
+  font-size: 10px;
+  font-weight: 700;
+}
 .ordMgmt--vend thead tr:nth-child(3) th { text-align: center; }
 .ordMgmt--cust col.ovCustFig { width: 58px; }
 .ordMgmt--cust thead tr:first-child th:first-child,

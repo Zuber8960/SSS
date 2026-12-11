@@ -143,6 +143,7 @@ router.put('/:no/:loc/:date', async (req, res) => {
       await ManifestController.updateManifestDetails(keys, details, req.tenant_id, {
         fromLoc: header?.mnf_loc || saved.mnf_loc,
         fromTown: header?.mnf_from_town ?? saved.mnf_from_town,
+        manifestType: header?.mnf_type || saved.mnf_type,
       });
     }
 

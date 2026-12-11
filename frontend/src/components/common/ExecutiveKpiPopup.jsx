@@ -251,15 +251,24 @@ const fleetColumns = [
   { key: "is_active", label: "Status", minWidth: 90 },
 ];
 
+const hireRupee = (value) => Math.round(num(value)).toLocaleString("en-IN");
+
+const hireAmt = (value) => (
+  <span style={{ fontSize: 10, fontVariantNumeric: "tabular-nums" }}>{value ?? ""}</span>
+);
+
 const hireColumns = [
   { key: "vha_no", label: "Hire No", minWidth: 110 },
   { key: "vha_date", label: "Date", minWidth: 110 },
   { key: "vha_loc", label: "Loc", minWidth: 90 },
   { key: "vendor_name", label: "Vendor", minWidth: 180 },
   { key: "vehicle_regis_no", label: "Vehicle", minWidth: 130 },
-  { key: "vha_total_amt", label: "Total Hire", minWidth: 110 },
-  { key: "vha_advance_total", label: "Paid", minWidth: 100 },
-  { key: "balance_amt", label: "Balance", minWidth: 100 },
+  { key: "vha_total_amt", label: "Total Hire", minWidth: 110, render: (row) => hireAmt(row.vha_total_amt) },
+  { key: "vha_advance_total", label: "Paid", minWidth: 100, render: (row) => hireAmt(row.vha_advance_total) },
+  { key: "balance_amt", label: "Balance", minWidth: 110, render: (row) => hireAmt(row.balance_amt) },
+  { key: "balance_paid_on", label: "Balance paid on date", minWidth: 160 },
+  { key: "balance_paid_amt", label: "Balance paid amount", minWidth: 160, render: (row) => hireAmt(row.balance_paid_amt) },
+  { key: "net_balance", label: "Net balance", minWidth: 120, render: (row) => hireAmt(row.net_balance) },
 ];
 
 const ACCENTS = {
@@ -532,13 +541,23 @@ export default function ExecutiveKpiPopup({ open, detail, onClose }) {
     } else if (source === "fleet") {
       list = lorries.map((l) => ({ ...l, _rawDate: "" }));
     } else if (source === "hire") {
-      list = hires.map((h) => ({
-        ...h,
-        _rawDate: h.vha_date,
-        balance_amt: (num(h.vha_total_amt) - num(h.vha_advance_total)).toFixed(2),
-        vha_total_amt: num(h.vha_total_amt).toFixed(2),
-        vha_advance_total: num(h.vha_advance_total).toFixed(2),
-      }));
+      list = hires.map((h) => {
+        const settled = String(h.vha_settled || "").trim().toUpperCase() === "Y"
+          || String(h.vha_final_pay_date || "").trim();
+        const balance = num(h.vha_balance_amt);
+        const paidAgainstBalance = settled ? (num(h.vha_net_payable) || balance) : 0;
+        const net = settled ? 0 : balance;
+        return {
+          ...h,
+          _rawDate: h.vha_date,
+          vha_total_amt: hireRupee(h.vha_total_amt),
+          vha_advance_total: hireRupee(h.vha_advance_total),
+          balance_amt: hireRupee(balance),
+          balance_paid_on: settled ? h.vha_final_pay_date : "",
+          balance_paid_amt: hireRupee(paidAgainstBalance),
+          net_balance: hireRupee(net),
+        };
+      });
     } else if (source === "customerBill") {
       list = customerBills.map((bill) => ({
         ...bill,
@@ -585,6 +604,7 @@ export default function ExecutiveKpiPopup({ open, detail, onClose }) {
         mr_date: row.mr_date ? toDate(row._rawDate || row.mr_date) : row.mr_date,
         mnf_date: row.mnf_date ? toDate(row._rawDate || row.mnf_date) : row.mnf_date,
         vha_date: row.vha_date ? toDate(row._rawDate || row.vha_date) : row.vha_date,
+        balance_paid_on: row.balance_paid_on ? toDate(row.balance_paid_on) : "",
         ewb_valid: row.ewb_valid ? toDate(row.ewb_valid) : row.ewb_valid,
       }));
   }, [spec.source, spec.kind, spec.fleet, dockets, inTransit, invoices, billedNos, manifests, lorries, hires, customerBills, customerReceipts, filters, search]);

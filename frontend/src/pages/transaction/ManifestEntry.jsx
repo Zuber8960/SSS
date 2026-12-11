@@ -52,6 +52,21 @@ import {
   fetchManifestedDockets,
 } from "../../utils/cnsValidation";
 
+// A date column arrives as an ISO timestamp at 18:30Z. The first 10 characters
+// are the previous India date, so the manifest line must use the India day.
+const calendarDate = (value) => {
+  const text = String(value || "");
+  if (!text) return "";
+  if (text.includes("T")) {
+    const parsed = new Date(text);
+    if (!Number.isNaN(parsed.getTime())) {
+      const ist = new Date(parsed.getTime() + 5.5 * 60 * 60 * 1000);
+      return ist.toISOString().slice(0, 10);
+    }
+  }
+  return text.slice(0, 10);
+};
+
 // ✅ Detail Table Columns (Dockets inside Manifest)
 // Only docket_no is editable; all other columns are read-only (auto-filled from API)
 const detailColumns = [
@@ -315,7 +330,7 @@ export default function ManifestPage() {
           to_loc: docketData.docket_to_loc || "",
           packages: docketData.docket_tot_pkgs ?? "",
           weight: docketData.docket_act_wt ?? "",
-          docket_date: docketData.docket_date ? docketData.docket_date.substring(0, 10) : "",
+          docket_date: calendarDate(docketData.docket_date),
         };
         setDetails((prev) => {
           const upd = [...prev];
@@ -457,15 +472,13 @@ export default function ManifestPage() {
         );
         const allDockets = await fetchAllDockets(true);
         const docketList = Array.isArray(allDockets) ? allDockets : [];
-        const manifestDate = new Date(form.manifest_date);
+        const manifestDay = calendarDate(form.manifest_date);
         filtered = docketList.filter((d) => {
           if ((d.docket_loc || "").toLowerCase() !== form.from_loc.toLowerCase()) return false;
           if ((d.docket_pickup_town || "").trim().toUpperCase() !== form.from_town.trim().toUpperCase()) return false;
           if (manifested.has(String(d.docket_no || "").trim().toUpperCase()) && !existingNos.has(d.docket_no)) return false;
-          if (d.docket_date) {
-            const docketDate = new Date(d.docket_date.substring(0, 10));
-            if (docketDate > manifestDate) return false;
-          }
+          const docketDay = calendarDate(d.docket_date);
+          if (docketDay && manifestDay && docketDay > manifestDay) return false;
           if (existingNos.has(d.docket_no)) return false;
           return true;
         });
@@ -481,7 +494,7 @@ export default function ManifestPage() {
               : d.docket_tot_pkgs ?? d.total_pkgs ?? "";
         return {
         docket_no: d.docket_no || "",
-        docket_date: d.docket_date ? String(d.docket_date).substring(0, 10) : "",
+        docket_date: calendarDate(d.docket_date),
         docket_loc: d.docket_loc || d.docket_from_loc || "",
         docket_pickup_town: d.docket_pickup_town || d.docket_from_town || "",
         docket_to_loc: d.docket_to_loc || "",
@@ -586,7 +599,7 @@ export default function ManifestPage() {
       .filter((row) => row.docket_no && row.docket_no.trim() !== "")
       .map((row) => ({
         dwb_no: row.docket_no,
-        dwb_date: row.docket_date || null,
+        dwb_date: calendarDate(row.docket_date) || null,
         dwb_loc: row.from_loc,
         dwb_to_loc: row.to_loc,
         dwb_pkgs: parseFloat(row.packages) || 0,
@@ -613,18 +626,7 @@ export default function ManifestPage() {
     remarks: hdr.aud_user || "",
   });
 
-  const showDate = (value) => {
-    const text = String(value || "");
-    if (!text) return "";
-    if (text.includes("T")) {
-      const parsed = new Date(text);
-      if (!Number.isNaN(parsed.getTime())) {
-        const ist = new Date(parsed.getTime() + 5.5 * 60 * 60 * 1000);
-        return ist.toISOString().slice(0, 10);
-      }
-    }
-    return text.slice(0, 10);
-  };
+  const showDate = calendarDate;
 
   // ✅ Map a saved manifest line onto the docket grid
   const mapDetailToForm = (dtl) => {
@@ -1175,7 +1177,7 @@ export default function ManifestPage() {
         .filter((d) => availableSelectedIds.has(d.docket_no))
         .map((row) => ({
           dwb_no: row.docket_no,
-          dwb_date: row.docket_date || null,
+          dwb_date: calendarDate(row.docket_date) || null,
           dwb_loc: row.from_loc,
           dwb_to_loc: row.to_loc,
           dwb_pkgs: parseFloat(row.packages) || 0,
@@ -1415,8 +1417,8 @@ export default function ManifestPage() {
                 setAvailableSelectedIds(picked);
               }
             }}
-            isHeight={520}
-            scroll={{ afterRows: 10, horizontal: true }}
+            autoHeight
+            scroll={{ horizontal: true }}
 
           />
         </>

@@ -161,7 +161,7 @@ const applyUnloadingDispatch = async (trx, { fromLoc, details, sign }) => {
   }
 };
 
-const assertUniqueDispatch = async (trx, { fromLoc, fromTown, details, tenantId, exclude }) => {
+const assertUniqueDispatch = async (trx, { fromLoc, fromTown, details, tenantId, exclude, manifestType }) => {
   const seen = new Set();
   for (const row of details || []) {
     const docketNo = String(row.dwb_no || row.docket_no || '').trim();
@@ -179,6 +179,7 @@ const assertUniqueDispatch = async (trx, { fromLoc, fromTown, details, tenantId,
       fromTown: fromTown || '',
       tenantId,
       exclude,
+      manifestType: String(manifestType || '').toLowerCase() === 'ld' ? 'ld' : undefined,
       trx,
     });
     if (existing) {
@@ -217,6 +218,7 @@ const createManifest = async (headerData, detailsData) => {
       fromTown: headerData.mnf_from_town,
       details: detailsData,
       tenantId: headerData.tenant_id,
+      manifestType: headerData.mnf_type,
     });
 
     // Build header row
@@ -260,11 +262,12 @@ const createManifest = async (headerData, detailsData) => {
       aud_date: new Date(),
     }));
 
-    if (detailRows.length > 0) {
-      await trx('sss.sst_mnf_dtl').insert(detailRows);
+    const datedRows = await applyStoredDocketDates(trx, detailRows);
+    if (datedRows.length > 0) {
+      await trx('sss.sst_mnf_dtl').insert(datedRows);
       await applyUnloadingDispatch(trx, {
         fromLoc: headerData.mnf_loc,
-        details: detailRows,
+        details: datedRows,
         sign: 1,
       });
     }
@@ -275,6 +278,33 @@ const createManifest = async (headerData, detailsData) => {
     await trx.rollback();
     throw err;
   }
+};
+
+/* The screen used to keep the first 10 characters of an ISO timestamp, which
+   is the previous India day. The manifest line stores the docket's own date. */
+const indiaDate = (value) => {
+  const text = String(value || '').trim();
+  if (!text) return null;
+  if (text.includes('T')) {
+    const parsed = new Date(text);
+    if (!Number.isNaN(parsed.getTime())) {
+      return new Date(parsed.getTime() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    }
+  }
+  return text.slice(0, 10);
+};
+
+const applyStoredDocketDates = async (trx, rows) => {
+  const nos = [...new Set(rows.map((row) => String(row.dwb_no || '').trim()).filter(Boolean))];
+  if (!nos.length) return rows;
+  const found = await trx('sss.sst_docket')
+    .whereIn('docket_no', nos)
+    .select('docket_no', trx.raw("to_char(docket_date, 'YYYY-MM-DD') as docket_date"));
+  const byNo = new Map(found.map((row) => [String(row.docket_no).trim().toUpperCase(), row.docket_date]));
+  return rows.map((row) => {
+    const stored = byNo.get(String(row.dwb_no || '').trim().toUpperCase());
+    return { ...row, dwb_date: stored || indiaDate(row.dwb_date) };
+  });
 };
 
 /* The screen sends the manifest date as an ISO timestamp. Read it as an
@@ -316,6 +346,7 @@ const updateManifestDetails = async (keys, detailsData, tenantId, place = {}) =>
       details: detailsData,
       tenantId,
       exclude: keys,
+      manifestType: place.manifestType,
     });
     const oldDetails = await trx('sss.sst_mnf_dtl').where(keys).select('*');
     await applyUnloadingDispatch(trx, {
@@ -351,11 +382,12 @@ const updateManifestDetails = async (keys, detailsData, tenantId, place = {}) =>
       aud_date: new Date(),
     }));
 
-    if (detailRows.length > 0) {
-      await trx('sss.sst_mnf_dtl').insert(detailRows);
+    const datedRows = await applyStoredDocketDates(trx, detailRows);
+    if (datedRows.length > 0) {
+      await trx('sss.sst_mnf_dtl').insert(datedRows);
       await applyUnloadingDispatch(trx, {
         fromLoc: keys.mnf_loc,
-        details: detailRows,
+        details: datedRows,
         sign: 1,
       });
     }

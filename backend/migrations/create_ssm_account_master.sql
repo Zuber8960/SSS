@@ -92,6 +92,13 @@ VALUES
   ('3110', 'Loading and Unloading Income', 'Direct Income', '3000', FALSE, 'PL', 'INCOME', NULL, 'SYSTEM', 'SYSTEM'),
   ('3120', 'Detention Income', 'Direct Income', '3000', FALSE, 'PL', 'INCOME', NULL, 'SYSTEM', 'SYSTEM'),
   ('3130', 'Other Operating Income', 'Direct Income', '3000', FALSE, 'PL', 'INCOME', NULL, 'SYSTEM', 'SYSTEM'),
+  ('3140', 'Fuel Surcharge Income', 'Direct Income', '3000', FALSE, 'PL', 'INCOME', NULL, 'SYSTEM', 'SYSTEM'),
+  ('3150', 'Freight on Value Income', 'Direct Income', '3000', FALSE, 'PL', 'INCOME', NULL, 'SYSTEM', 'SYSTEM'),
+  ('3170', 'Delivery Income', 'Direct Income', '3000', FALSE, 'PL', 'INCOME', NULL, 'SYSTEM', 'SYSTEM'),
+  ('3180', 'Handling Income', 'Direct Income', '3000', FALSE, 'PL', 'INCOME', NULL, 'SYSTEM', 'SYSTEM'),
+  ('3190', 'Stationery Income', 'Direct Income', '3000', FALSE, 'PL', 'INCOME', NULL, 'SYSTEM', 'SYSTEM'),
+  ('3195', 'Door Pickup Income', 'Direct Income', '3000', FALSE, 'PL', 'INCOME', NULL, 'SYSTEM', 'SYSTEM'),
+  ('3198', 'Door Delivery Income', 'Direct Income', '3000', FALSE, 'PL', 'INCOME', NULL, 'SYSTEM', 'SYSTEM'),
 
   ('3200', 'Indirect Income', 'Indirect Income', NULL, TRUE, 'PL', 'INCOME', NULL, 'SYSTEM', 'SYSTEM'),
   ('3210', 'Interest Income', 'Indirect Income', '3200', FALSE, 'PL', 'INCOME', NULL, 'SYSTEM', 'SYSTEM'),

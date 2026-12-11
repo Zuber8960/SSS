@@ -389,6 +389,7 @@ async function getOne(cnNo, locCode, tenantId) {
     .andWhereRaw('UPPER(TRIM(loc_code::text)) = ?', [locOf(header.loc_code)])
     .andWhereRaw('cn_date = CAST(? AS DATE)', [isoDate(header.cn_date)])
     .orderBy('sr_no');
+  const facts = await docketPrintFacts(header, details);
   return {
     header: {
       ...header,
@@ -401,16 +402,79 @@ async function getOne(cnNo, locCode, tenantId) {
       igst_amt: money(header.igst_amt),
       total_amt: money(header.total_amt),
     },
-    details: details.map((d) => ({
-      ...d,
-      docket_date: isoDate(d.docket_date),
-      taxable_amt: money(d.taxable_amt),
-      cgst_amt: money(d.cgst_amt),
-      sgst_amt: money(d.sgst_amt),
-      igst_amt: money(d.igst_amt),
-      total_amt: money(d.total_amt),
-    })),
+    details: details.map((d) => {
+      const fact = facts.get(String(d.docket_no || '').trim().toUpperCase()) || {};
+      const billed = fact.billed != null ? fact.billed : n(d.orig_total);
+      const billedGst = fact.gst != null ? fact.gst : round2(n(d.orig_total) - n(d.orig_taxable));
+      return {
+        ...d,
+        docket_date: isoDate(d.docket_date),
+        taxable_amt: money(d.taxable_amt),
+        cgst_amt: money(d.cgst_amt),
+        sgst_amt: money(d.sgst_amt),
+        igst_amt: money(d.igst_amt),
+        total_amt: money(d.total_amt),
+        freight: money(fact.freight != null ? fact.freight : n(d.orig_taxable)),
+        billed_gst: money(billedGst),
+        billed_amt: money(billed),
+        inv_nos: fact.inv_nos || '',
+        inv_dates: fact.inv_dates || '',
+        inv_value: fact.inv_value != null ? money(fact.inv_value) : '',
+        invoices: (fact.invoices || []).map((inv) => ({
+          inv_no: inv.inv_no,
+          inv_date: inv.inv_date,
+          inv_value: inv.inv_value != null && inv.inv_value !== '' ? money(inv.inv_value) : '',
+        })),
+      };
+    }),
   };
+}
+
+async function docketPrintFacts(header, details) {
+  const nos = [...new Set(details.map((d) => String(d.docket_no || '').trim().toUpperCase()).filter(Boolean))];
+  const map = new Map();
+  if (!nos.length) return map;
+  const bill = await db.raw(
+    `SELECT UPPER(TRIM(docket_no::text)) AS docket_no,
+            COALESCE(taxable_amt, 0) AS freight,
+            COALESCE(cgst, 0) + COALESCE(sgst, 0) + COALESCE(igst, 0) AS gst,
+            COALESCE(total_amt, 0) AS billed
+       FROM sss.sst_invoice_dtl
+      WHERE UPPER(TRIM(invoice_no::text)) = UPPER(TRIM(?))
+        AND invoice_date::date = CAST(? AS DATE)
+        AND UPPER(TRIM(invoice_loc::text)) = ?
+        AND UPPER(TRIM(docket_no::text)) = ANY(?)`,
+    [String(header.orig_invoice_no), isoDate(header.orig_invoice_date), locOf(header.orig_invoice_loc || header.loc_code), nos]
+  );
+  (bill.rows || []).forEach((r) => {
+    map.set(r.docket_no, { freight: n(r.freight), gst: n(r.gst), billed: n(r.billed), inv_nos: '', inv_dates: '', inv_value: null, invoices: [] });
+  });
+  const inv = await db.raw(
+    `SELECT UPPER(TRIM(docket_no::text)) AS docket_no,
+            inv_no,
+            to_char(inv_date::date, 'YYYY-MM-DD') AS inv_date,
+            inv_value,
+            sr_no
+       FROM sss.sst_docket_inv
+      WHERE UPPER(TRIM(docket_no::text)) = ANY(?)
+      ORDER BY sr_no`,
+    [nos]
+  );
+  (inv.rows || []).forEach((r) => {
+    const row = map.get(r.docket_no) || { freight: null, gst: null, billed: null, inv_nos: '', inv_dates: '', inv_value: null, invoices: [] };
+    const no = String(r.inv_no || '').trim();
+    const date = String(r.inv_date || '').trim();
+    if (no) row.inv_nos = row.inv_nos ? `${row.inv_nos}, ${no}` : no;
+    if (date) row.inv_dates = row.inv_dates ? `${row.inv_dates}, ${date}` : date;
+    if (r.inv_value != null && r.inv_value !== '') row.inv_value = round2((row.inv_value || 0) + n(r.inv_value));
+    row.invoices.push({
+      inv_no: no,
+      inv_date: date,
+      inv_value: r.inv_value != null && r.inv_value !== '' ? n(r.inv_value) : '',
+    });
+    map.set(r.docket_no, row);
+  });
+  return map;
 }
 
 async function saveNote(payload = {}, tenantId, userId) {
