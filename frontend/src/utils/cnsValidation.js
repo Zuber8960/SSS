@@ -80,6 +80,11 @@ export const fetchLocalDeliveryDockets = (fromLoc, toLoc, toTown, manifestDate, 
     params: { fromLoc, fromTown, toLoc, toTown, manifestDate },
   }).then((r) => r.data.data || []);
 
+export const fetchLongHaulStockDockets = (fromLoc, manifestDate) =>
+  Api.get('/cns/long-haul-stock', {
+    params: { fromLoc, manifestDate },
+  }).then((r) => r.data.data || []);
+
 export const fetchManifestedDockets = (fromLoc, fromTown) =>
   Api.get(`/cns/manifested-dockets`, {
     params: { fromLoc, fromTown },

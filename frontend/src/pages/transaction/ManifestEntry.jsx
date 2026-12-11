@@ -49,6 +49,7 @@ import {
   validateLocalDelivery,
   fetchLocalPickupDockets,
   fetchLocalDeliveryDockets,
+  fetchLongHaulStockDockets,
   fetchManifestedDockets,
 } from "../../utils/cnsValidation";
 
@@ -69,6 +70,22 @@ const calendarDate = (value) => {
 
 // ✅ Detail Table Columns (Dockets inside Manifest)
 // Only docket_no is editable; all other columns are read-only (auto-filled from API)
+const srNoColumn = {
+  key: "sr_no",
+  label: "Sr No",
+  minWidth: 70,
+  width: 70,
+  sortable: false,
+  editable: false,
+  render: (_row, params) => {
+    const index = params?.api?.getRowIndexRelativeToVisibleRows?.(params.id);
+    if (index == null || index < 0) return "";
+    const page = params.api.state?.pagination?.paginationModel?.page ?? 0;
+    const pageSize = params.api.state?.pagination?.paginationModel?.pageSize ?? 0;
+    return page * pageSize + index + 1;
+  },
+};
+
 const detailColumns = [
   // { key: "docket_no", label: "Docket No", editable: false },
   // { key: "from_loc", label: "From", editable: false },
@@ -473,6 +490,9 @@ export default function ManifestPage() {
         const allDockets = await fetchAllDockets(true);
         const docketList = Array.isArray(allDockets) ? allDockets : [];
         const manifestDay = calendarDate(form.manifest_date);
+        // Line haul uses both stocks. Docket stock is a booking still waiting at
+        // this location and town. Unloading stock is packages received here that
+        // have not left on a later line haul from this branch.
         filtered = docketList.filter((d) => {
           if ((d.docket_loc || "").toLowerCase() !== form.from_loc.toLowerCase()) return false;
           if ((d.docket_pickup_town || "").trim().toUpperCase() !== form.from_town.trim().toUpperCase()) return false;
@@ -481,6 +501,17 @@ export default function ManifestPage() {
           if (docketDay && manifestDay && docketDay > manifestDay) return false;
           if (existingNos.has(d.docket_no)) return false;
           return true;
+        }).map((d) => ({ ...d, stock_from: "Docket stock" }));
+        const stock = await fetchLongHaulStockDockets(form.from_loc, form.manifest_date);
+        const seen = new Set(filtered.map((d) => String(d.docket_no || "").trim().toUpperCase()));
+        (Array.isArray(stock) ? stock : []).forEach((row) => {
+          const no = String(row.docket_no || "").trim().toUpperCase();
+          const received = Number(row.pkgs_received || 0);
+          const desp = Number(row.desp_pkgs || 0);
+          if (!no || seen.has(no) || existingNos.has(row.docket_no)) return;
+          if (!(received > desp)) return;
+          seen.add(no);
+          filtered.push({ ...row, stock_from: "Unloading stock" });
         });
       }
 
@@ -510,6 +541,9 @@ export default function ManifestPage() {
         to_loc: d.docket_to_loc || "",
         packages: pendingPkgs,
         weight: d.docket_act_wt ?? d.actual_wt ?? "",
+        stock_from: d.stock_from || "",
+        unloaded_pkgs: d.stock_from === "Unloading stock" ? Number(d.pkgs_received || 0) : "",
+        desp_pkgs: d.stock_from === "Unloading stock" ? Number(d.desp_pkgs || 0) : "",
         docket_data: d,
         };
       });
@@ -518,12 +552,18 @@ export default function ManifestPage() {
       setAvailableDockets(combined);
       setAvailableSelectedIds(mode === "edit" ? keepSelected : new Set());
       setShowDocketMode(true);
+      const docketStockCount = mapped.filter((row) => row.stock_from === "Docket stock").length;
+      const unloadingStockCount = mapped.filter((row) => row.stock_from === "Unloading stock").length;
       showInfo(
         mode === "edit"
           ? mapped.length
-            ? `${mapped.length} docket(s) added to the list. Tick the ones to include and save.`
+            ? form.manifest_type === "lh"
+              ? `${mapped.length} docket(s) added: ${docketStockCount} from docket stock, ${unloadingStockCount} from unloading stock.`
+              : `${mapped.length} docket(s) added to the list. Tick the ones to include and save.`
             : "No more dockets are pending for this manifest."
-          : `Found ${mapped.length} docket(s) up to ${form.manifest_date}`
+          : form.manifest_type === "lh"
+            ? `Found ${mapped.length} docket(s) up to ${form.manifest_date}: ${docketStockCount} from docket stock, ${unloadingStockCount} from unloading stock where unloaded packages are greater than dispatched packages.`
+            : `Found ${mapped.length} docket(s) up to ${form.manifest_date}`
       );
     } catch (err) {
       showError(err.message || "Failed to fetch dockets");
@@ -1398,10 +1438,23 @@ export default function ManifestPage() {
 
         <>
           <div style={sectionHeaderStyle}>
-            <h3> Docket Details(up to {form.manifest_date})</h3>
+            <h3>
+              {form.manifest_type === "lh"
+                ? `Docket stock and unloading stock (up to ${form.manifest_date})`
+                : `Docket Details (up to ${form.manifest_date})`}
+            </h3>
           </div>
           <DataTable
-            columns={detailColumns}
+            columns={form.manifest_type === "lh"
+              ? [
+                  srNoColumn,
+                  detailColumns[0],
+                  { key: "stock_from", label: "Stock", minWidth: 150 },
+                  { key: "unloaded_pkgs", label: "Unloaded", minWidth: 90 },
+                  { key: "desp_pkgs", label: "Desp Pkgs", minWidth: 90 },
+                  ...detailColumns.slice(1),
+                ]
+              : [srNoColumn, ...detailColumns]}
             rows={availableDockets}
             getKey={(row, index) => row.docket_no || `row-${index}`}
             actions={[]}

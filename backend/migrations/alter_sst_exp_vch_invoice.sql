@@ -1,0 +1,3 @@
+ALTER TABLE sss.sst_exp_vch_hdr
+  ADD COLUMN IF NOT EXISTS invoice_no VARCHAR(40),
+  ADD COLUMN IF NOT EXISTS invoice_file VARCHAR(300);

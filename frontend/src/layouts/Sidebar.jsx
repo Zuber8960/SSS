@@ -181,7 +181,7 @@ export default function Sidebar({ isMobileOpen, onToggleMobile }) {
         { path: "/transaction/customer-bill", label: "Customer Bill", icon: <ReceiptLongIcon /> },
         { path: "/transaction/credit-note", label: "Credit Note", icon: <ReceiptLongIcon /> },
         { path: "/transaction/money-receipt", label: "Money Receipt", icon: <RequestQuoteIcon /> },
-        { path: "/transaction/expense-voucher", label: "Expense Voucher", icon: <ReceiptLongIcon /> },
+        { path: "/transaction/expense-voucher", label: "Voucher Entry", icon: <ReceiptLongIcon /> },
         { path: "/transaction/bill-adjustment", label: "Bill Adjustment", icon: <SwapHorizIcon /> },
         { path: "/transaction/delivery-update", label: "Delivery Update", icon: <SystemUpdateAltIcon /> },
         { path: "/transaction/bill-submission", label: "Bill Submission", icon: <PostAddIcon /> },

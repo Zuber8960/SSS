@@ -39,6 +39,23 @@ router.get('/validate/local-pickup', async (req, res) => {
   }
 });
 
+router.get('/long-haul-stock', async (req, res) => {
+  try {
+    const { fromLoc, manifestDate } = req.query;
+    if (!fromLoc) {
+      return res.status(400).json({ success: false, message: 'fromLoc is required' });
+    }
+    const data = await CNSController.listLongHaulStockDockets({
+      fromLoc,
+      manifestDate,
+      tenantId: req.tenant_id,
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 /* ================= LONG HAUL VALIDATION ================= */
 
 router.get('/validate/long-haul', async (req, res) => {

@@ -33,7 +33,7 @@ const BASIC_FIELDS = [
   { name: "bp_pan_name",        label: "PAN Name",        type: "text" },
   { name: "bp_name",            label: "BP Name",         type: "text" },
   { name: "bp_type",            label: "BP Type",         type: "select",  options: "bpTypeOptions" },
-  { name: "bp_supplier_type",   label: "Supplier Type",   type: "select",  options: ["Lorry Owner", "Lorry Broker", "Spare Parts", "IT Hardware", "IT Software", "Office Equipment", "Fuel"] },
+  { name: "bp_supplier_type",   label: "Supplier Type",   type: "select",  options: ["Lorry Owner", "Lorry Broker", "Spare Parts", "IT Hardware", "IT Software", "Office Equipment", "Fuel", "Petty Supplier"] },
   { name: "bp_company_type",    label: "Company Type",    type: "select",  options: ["Private Ltd", "Public Ltd", "Partnership", "Proprietorship", "LLP"] },
   { name: "bp_deals_with",      label: "Deals With",      type: "select",  options: ["Service", "Item", "Both"] },
   { name: "bp_addres",          label: "Address",         type: "text" },

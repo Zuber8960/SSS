@@ -74,9 +74,12 @@ import { usePageTitle } from "../../contexts/PageTitleContext";
 import "../../styles/MasterPage.css";
 
 // Dropdown edit cell that commits immediately on selection (no blur required)
-function InstantSelectEditCell({ id, field, value, colDef }) {
+function InstantSelectEditCell({ id, field, value, row, colDef }) {
   const apiRef = useGridApiContext();
   const [open, setOpen] = useState(true);
+  const options = typeof colDef.valueOptions === "function"
+    ? colDef.valueOptions({ id, row, field })
+    : colDef.valueOptions;
 
   const handleChange = (e) => {
     apiRef.current.setEditCellValue({ id, field, value: e.target.value });
@@ -98,7 +101,7 @@ function InstantSelectEditCell({ id, field, value, colDef }) {
       autoFocus
       open={open}
     >
-      {colDef.valueOptions?.map((opt) => {
+      {(Array.isArray(options) ? options : []).map((opt) => {
         const val = typeof opt === "object" ? opt.value : opt;
         const lbl = typeof opt === "object" ? opt.label : opt;
         return <MenuItem key={val} value={val}>{lbl}</MenuItem>;
@@ -644,15 +647,17 @@ export function DataTable({
         return 0;
       },
       filterOperators: keepTotalFilterOps(
-        col.options || col.type === "singleSelect"
+        (col.options && typeof col.options !== "function") || col.type === "singleSelect"
           ? getGridSingleSelectOperators()
           : col.type === "number"
             ? getGridNumericOperators()
             : getGridStringOperators()
       ),
       editable: col.editable ?? editable,
-      type: col.options ? "singleSelect" : col.type,
-      valueOptions: col.options,
+      type: col.options && typeof col.options !== "function" ? "singleSelect" : col.type,
+      valueOptions: typeof col.options === "function"
+        ? ({ row: optionRow }) => col.options(optionRow) || []
+        : col.options,
       headerAlign: col.headerAlign || col.align || "center",
       align: col.align || "center",
 

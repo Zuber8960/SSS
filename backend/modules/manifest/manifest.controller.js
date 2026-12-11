@@ -1,6 +1,6 @@
 const db = require('../../config/db');
 const { applyTenant } = require('../../utils/tenantScope');
-const { findManifestAtLocationTown } = require('./cns.controller');
+const { findManifestAtLocationTown, findLineHaulAtLocation, hasPendingLineHaulStock } = require('./cns.controller');
 
 const assertDocketsOwned = async (trx, details, tenantId) => {
   const nos = [...new Set((details || [])
@@ -173,15 +173,21 @@ const assertUniqueDispatch = async (trx, { fromLoc, fromTown, details, tenantId,
       throw err;
     }
     seen.add(key);
-    const existing = await findManifestAtLocationTown({
-      docketNo,
-      fromLoc,
-      fromTown: fromTown || '',
-      tenantId,
-      exclude,
-      manifestType: String(manifestType || '').toLowerCase() === 'ld' ? 'ld' : undefined,
-      trx,
-    });
+    const type = String(manifestType || '').toLowerCase();
+    if (type === 'lh' && await hasPendingLineHaulStock({ docketNo, fromLoc, tenantId, exclude })) {
+      continue;
+    }
+    const existing = type === 'lh'
+      ? await findLineHaulAtLocation({ docketNo, fromLoc, tenantId, exclude, trx })
+      : await findManifestAtLocationTown({
+        docketNo,
+        fromLoc,
+        fromTown: fromTown || '',
+        tenantId,
+        exclude,
+        manifestType: type === 'ld' ? 'ld' : undefined,
+        trx,
+      });
     if (existing) {
       const err = new Error(
         `Docket ${docketNo} is already on manifest ${existing.mnf_no} from ${existing.mnf_loc}${existing.mnf_from_town ? ` / ${existing.mnf_from_town}` : ''}`
