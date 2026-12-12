@@ -9,7 +9,7 @@ app.use(express.json({ limit: '50mb' }));
 
 // ✅ Serve static uploads
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
-app.use(express.urlencoded({ limit: '50mb', extended: true, parameterLimit: 100000 }));
+app.use(express.urlencoded({ limit: '100mb', extended: true, parameterLimit: 100000 }));
 
 console.log('FRONTEND_URL =', process.env.FRONTEND_URL);
 
