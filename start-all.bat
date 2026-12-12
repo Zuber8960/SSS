@@ -9,7 +9,7 @@ if %errorlevel% == 0 (
 )
 
 echo Starting Frontend...
-cd "frontend"
+cd "..\frontend"
 pm2 describe frontend >nul 2>&1
 if %errorlevel% == 0 (
     pm2 restart frontend
