@@ -1,61 +1,86 @@
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { lazy, Suspense, Component } from "react";
 import { isLogipodTenant } from "./utils/tenantService";
-import MasterPortal from "./pages/MasterPortal";
-import TenantLoginPage from "./pages/TenantLoginPage";
-import DashboardPage from "./pages/DashboardPage";
-import UserPage from "./pages/admin/UserPage";
-import TenantPage from "./pages/admin/TenantPage";
-import RolePage from "./pages/admin/RolePage";
-import MenuPage from "./pages/admin/MenuPage";
-import UserRolePage from "./pages/admin/UserRolePage";
-import RoleMenuPage from "./pages/admin/RoleMenuPage";
-import CompanyPage from "./pages/masters/CompanyPage";
-import AccountMasterPage from "./pages/masters/AccountMasterPage";
-import BankAccountPage from "./pages/masters/BankAccountPage";
-import DivisionPage from "./pages/masters/DivisionPage";
-import LocationPage from "./pages/masters/LocationPage";
-import BusinessPartnerPage from "./pages/masters/BusinessPartnerPage";
-import LorryPage from "./pages/masters/LorryPage";
-import LorryOwnerVehiclePage from "./pages/masters/LorryOwnerVehiclePage";
-import ZonePage from "./pages/masters/ZonePage";
-import ZoneTownPage from "./pages/masters/ZoneTownPage";
-import ItemGroupPage from "./pages/fleet/itemGroupPage";
-import ItemPage from "./pages/fleet/itempage";
-import ItemSuppPage from "./pages/fleet/ItemSuppPage";
-import BillSubmissionPage from "./pages/transaction/BillSubmission";
-import JobCardCreationPage from "./pages/fleet/JobCardCreation";
-import JobApprovalPage from "./pages/fleet/JobApproval";
-import AddTown from "./pages/transaction/AddTown";
-import Docket from "./pages/transaction/Docket";
-import UpdateEwbDocket from "./pages/transaction/UpdateEwbDocket";
-import EwbStatus from "./pages/transaction/EwbStatus";
-import TripSheet from "./pages/transaction/TripSheet";
-import ManifestEntry from "./pages/transaction/ManifestEntry";
-import HireVoucherPage from "./pages/transaction/Hire_voucher";
-import ManifestUnloading from "./pages/transaction/manifestUnloading";
-import DocketEnquiry from "./pages/transaction/DocketEnquiry";
-import DocketPreAlloc from "./pages/transaction/DocketPreAlloc";
-import DeliveryUpdate from "./pages/reports/DeliveryUpdate";
-import DocketReport from "./pages/reports/DocketReport";
-import InvoiceReport from "./pages/reports/InvoiceReport";
-import ReceiptReport from "./pages/reports/ReceiptReport";
-import ManifestReport from "./pages/reports/ManifestReport";
-import HireVoucherReport from "./pages/reports/HireVoucherReport";
-import CustomerMIS from "./pages/reports/CustomerMIS";
-import EwayBillExtend from "./pages/reports/EwayBillExtend";
-import CustomerBill from "./pages/transaction/CustomerBill";
-import MoneyReceipt from "./pages/transaction/MoneyReceipt";
-import BillAdjustment from "./pages/transaction/BillAdjustment";
-import CreditNote from "./pages/transaction/CreditNote";
-import ExpenseVoucher from "./pages/transaction/ExpenseVoucher";
 import { isAuthenticated } from "./utils/authService";
 import { useMenuAccess } from "./utils/accessControl";
-import DistanceCalculator from "./pages/dev/DistanceCalculator";
-import PincodeSearchPage from "./pages/dev/PincodeSearchPage";
-import DocketEnquiryPage from "./pages/dev/DocketEnquiryPage";
-import TermsAndConditions from "./pages/TermsAndConditions";
-import DocketScanView from "./pages/DocketScanView";
-import MyPage from "./pages/MyPage";
+
+// These load immediately — needed before auth check
+import MasterPortal from "./pages/MasterPortal";
+import TenantLoginPage from "./pages/TenantLoginPage";
+
+// All other pages load only when navigated to
+const DashboardPage           = lazy(() => import("./pages/DashboardPage"));
+const UserPage                = lazy(() => import("./pages/admin/UserPage"));
+const TenantPage              = lazy(() => import("./pages/admin/TenantPage"));
+const RolePage                = lazy(() => import("./pages/admin/RolePage"));
+const MenuPage                = lazy(() => import("./pages/admin/MenuPage"));
+const UserRolePage            = lazy(() => import("./pages/admin/UserRolePage"));
+const RoleMenuPage            = lazy(() => import("./pages/admin/RoleMenuPage"));
+const CompanyPage             = lazy(() => import("./pages/masters/CompanyPage"));
+const AccountMasterPage       = lazy(() => import("./pages/masters/AccountMasterPage"));
+const BankAccountPage         = lazy(() => import("./pages/masters/BankAccountPage"));
+const DivisionPage            = lazy(() => import("./pages/masters/DivisionPage"));
+const LocationPage            = lazy(() => import("./pages/masters/LocationPage"));
+const BusinessPartnerPage     = lazy(() => import("./pages/masters/BusinessPartnerPage"));
+const LorryPage               = lazy(() => import("./pages/masters/LorryPage"));
+const LorryOwnerVehiclePage   = lazy(() => import("./pages/masters/LorryOwnerVehiclePage"));
+const ZonePage                = lazy(() => import("./pages/masters/ZonePage"));
+const ZoneTownPage            = lazy(() => import("./pages/masters/ZoneTownPage"));
+const ItemGroupPage           = lazy(() => import("./pages/fleet/itemGroupPage"));
+const ItemPage                = lazy(() => import("./pages/fleet/itempage"));
+const ItemSuppPage            = lazy(() => import("./pages/fleet/ItemSuppPage"));
+const BillSubmissionPage      = lazy(() => import("./pages/transaction/BillSubmission"));
+const JobCardCreationPage     = lazy(() => import("./pages/fleet/JobCardCreation"));
+const JobApprovalPage         = lazy(() => import("./pages/fleet/JobApproval"));
+const AddTown                 = lazy(() => import("./pages/transaction/AddTown"));
+const Docket                  = lazy(() => import("./pages/transaction/Docket"));
+const UpdateEwbDocket         = lazy(() => import("./pages/transaction/UpdateEwbDocket"));
+const EwbStatus               = lazy(() => import("./pages/transaction/EwbStatus"));
+const TripSheet               = lazy(() => import("./pages/transaction/TripSheet"));
+const ManifestEntry           = lazy(() => import("./pages/transaction/ManifestEntry"));
+const HireVoucherPage         = lazy(() => import("./pages/transaction/Hire_voucher"));
+const ManifestUnloading       = lazy(() => import("./pages/transaction/manifestUnloading"));
+const DocketEnquiry           = lazy(() => import("./pages/transaction/DocketEnquiry"));
+const DocketPreAlloc          = lazy(() => import("./pages/transaction/DocketPreAlloc"));
+const DeliveryUpdate          = lazy(() => import("./pages/reports/DeliveryUpdate"));
+const DocketReport            = lazy(() => import("./pages/reports/DocketReport"));
+const InvoiceReport           = lazy(() => import("./pages/reports/InvoiceReport"));
+const ReceiptReport           = lazy(() => import("./pages/reports/ReceiptReport"));
+const ManifestReport          = lazy(() => import("./pages/reports/ManifestReport"));
+const HireVoucherReport       = lazy(() => import("./pages/reports/HireVoucherReport"));
+const CustomerMIS             = lazy(() => import("./pages/reports/CustomerMIS"));
+const EwayBillExtend          = lazy(() => import("./pages/reports/EwayBillExtend"));
+const CustomerBill            = lazy(() => import("./pages/transaction/CustomerBill"));
+const MoneyReceipt            = lazy(() => import("./pages/transaction/MoneyReceipt"));
+const BillAdjustment          = lazy(() => import("./pages/transaction/BillAdjustment"));
+const CreditNote              = lazy(() => import("./pages/transaction/CreditNote"));
+const ExpenseVoucher          = lazy(() => import("./pages/transaction/ExpenseVoucher"));
+const DistanceCalculator      = lazy(() => import("./pages/dev/DistanceCalculator"));
+const PincodeSearchPage       = lazy(() => import("./pages/dev/PincodeSearchPage"));
+const DocketEnquiryPage       = lazy(() => import("./pages/dev/DocketEnquiryPage"));
+const TermsAndConditions      = lazy(() => import("./pages/TermsAndConditions"));
+const DocketScanView          = lazy(() => import("./pages/DocketScanView"));
+const MyPage                  = lazy(() => import("./pages/MyPage"));
+
+class ErrorBoundary extends Component {
+  state = { hasError: false };
+  static getDerivedStateFromError() { return { hasError: true }; }
+  render() {
+    if (this.state.hasError)
+      return (
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "60vh", color: "#b91c1c", fontSize: 14 }}>
+          Failed to load page — please refresh.
+        </div>
+      );
+    return this.props.children;
+  }
+}
+
+const PageLoader = () => (
+  <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "60vh", color: "#64748b", fontSize: 14 }}>
+    Loading...
+  </div>
+);
 
 const appRoutes = [
   { path: "/",                   element: <MasterPortal />,    protected: false },
@@ -148,21 +173,25 @@ function ProtectedRoute({ children, path }) {
 function App() {
   return (
     <BrowserRouter>
-      <Routes>
-        {appRoutes.map((route) => (
-          <Route
-            key={route.path}
-            path={route.path}
-            element={
-              route.protected ? (
-                <ProtectedRoute path={route.path}>{route.element}</ProtectedRoute>
-              ) : (
-                route.element
-              )
-            }
-          />
-        ))}
-      </Routes>
+      <ErrorBoundary>
+        <Suspense fallback={<PageLoader />}>
+          <Routes>
+            {appRoutes.map((route) => (
+              <Route
+                key={route.path}
+                path={route.path}
+                element={
+                  route.protected ? (
+                    <ProtectedRoute path={route.path}>{route.element}</ProtectedRoute>
+                  ) : (
+                    route.element
+                  )
+                }
+              />
+            ))}
+          </Routes>
+        </Suspense>
+      </ErrorBoundary>
     </BrowserRouter>
   );
 }
