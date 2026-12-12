@@ -124,7 +124,7 @@ function initCronJobs() {
         fetchWheelseyeLocation();
     });
 
-    cron.schedule('*/15 * * * *', () => {
+    cron.schedule('7,22,37,52 * * * *', () => {
         console.log(`[Manitrack Cron] ${new Date().toISOString()} - Running scheduled job`);
         fetchManitrackLocation();
     });
