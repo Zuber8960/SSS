@@ -283,7 +283,6 @@ router.post('/session/branch', authMiddleware, async (req, res) => {
 router.post('/reset-password', async (req, res) => {
   try {
     const { user_id, email_id, mobile_no, new_password } = req.body;
-    console.log('Reset password request:', { user_id, email_id, mobile_no });
 
     if (!user_id || !email_id || !mobile_no || !new_password) {
       return res.status(400).json({

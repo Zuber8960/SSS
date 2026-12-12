@@ -113,8 +113,6 @@ const getEwaybillDetails = async (ewbNo = process.env.ewbNo) => {
     //   }
     // );
 
-    console.log(response);
-
     return response.data;
   } catch (error) {
     console.error(
@@ -253,8 +251,6 @@ const getListEwayDetails = async (ewbLists) => {
     //   }
     // );
 
-    // console.log(authGet);
-    console.log(ewbLists);
     const token = await getEwbToken();
     const responses = await Promise.all(
       ewbLists.map((ewbNo) =>
