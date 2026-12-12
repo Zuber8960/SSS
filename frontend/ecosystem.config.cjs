@@ -2,8 +2,7 @@ module.exports = {
   apps: [
     {
       name: "frontend",
-      script: "npx",
-      args: "serve -s dist -l 4000",
+      script: "start-frontend.cjs",
       env: {
         NODE_ENV: "production"
       }
