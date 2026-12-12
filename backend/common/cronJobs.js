@@ -1,6 +1,7 @@
 const cron = require('node-cron');
 const axios = require('axios');
 const db = require('../config/db');
+const logger = require('../logger');
 
 // ─── WheelsEye ────────────────────────────────────────────────────────────────
 
@@ -11,13 +12,13 @@ async function fetchWheelseyeLocation() {
     try {
         const response = await axios.get(WHEELSEYE_API_URL, {
             params: { accessToken: WHEELSEYE_ACCESS_TOKEN },
-            timeout: 30000, // 30 seconds
+            timeout: 30000,
         });
 
         const vehicles = response.data?.data?.list || [];
 
         if (!vehicles.length) {
-            console.log(`[Wheelseye Cron] ${new Date().toISOString()} - No vehicle data returned`);
+            logger.info('[Wheelseye Cron] No vehicle data returned');
             return;
         }
 
@@ -45,13 +46,12 @@ async function fetchWheelseyeLocation() {
         }));
 
         await db('sss.sst_cargo_yaan_gps_data').insert(rows);
-        console.log(`[Wheelseye Cron] ${new Date().toISOString()} - Inserted ${rows.length} records`);
+        logger.info(`[Wheelseye Cron] Inserted ${rows.length} records`);
     } catch (error) {
-        console.error(`[Wheelseye Cron] ${new Date().toISOString()} - Error:`, error.message);
-        if (error.response) {
-            console.error('[Wheelseye Cron] Status:', error.response.status);
-            console.error('[Wheelseye Cron] Data:', JSON.stringify(error.response.data));
-        }
+        logger.error(`[Wheelseye Cron] ${error.message}`, {
+            status: error.response?.status,
+            data: error.response?.data,
+        });
     }
 }
 
@@ -61,7 +61,6 @@ const MANITRACK_API_URL = process.env.MANITRACK_API_URL;
 const MANITRACK_USER = process.env.MANITRACK_USER;
 const MANITRACK_PASS = process.env.MANITRACK_PASS;
 
-// ManiTrack date format: "04-08-2026 09:55:12" (DD-MM-YYYY HH:mm:ss)
 function parseManitrackDate(dateStr) {
     const [datePart, timePart] = dateStr.split(' ');
     const [dd, mm, yyyy] = datePart.split('-');
@@ -72,13 +71,13 @@ async function fetchManitrackLocation() {
     try {
         const response = await axios.get(MANITRACK_API_URL, {
             params: { user: MANITRACK_USER, pass: MANITRACK_PASS },
-            timeout: 30000, // 30 seconds
+            timeout: 30000,
         });
 
         const vehicles = response.data?.detail_data || [];
 
         if (!vehicles.length) {
-            console.log(`[Manitrack Cron] ${new Date().toISOString()} - No vehicle data returned`);
+            logger.info('[Manitrack Cron] No vehicle data returned');
             return;
         }
 
@@ -106,13 +105,12 @@ async function fetchManitrackLocation() {
         }));
 
         await db('sss.sst_cargo_yaan_gps_data').insert(rows);
-        console.log(`[Manitrack Cron] ${new Date().toISOString()} - Inserted ${rows.length} records`);
+        logger.info(`[Manitrack Cron] Inserted ${rows.length} records`);
     } catch (error) {
-        console.error(`[Manitrack Cron] ${new Date().toISOString()} - Error:`, error.message);
-        if (error.response) {
-            console.error('[Manitrack Cron] Status:', error.response.status);
-            console.error('[Manitrack Cron] Data:', JSON.stringify(error.response.data));
-        }
+        logger.error(`[Manitrack Cron] ${error.message}`, {
+            status: error.response?.status,
+            data: error.response?.data,
+        });
     }
 }
 
@@ -120,12 +118,12 @@ async function fetchManitrackLocation() {
 
 function initCronJobs() {
     cron.schedule('*/15 * * * *', () => {
-        console.log(`[Wheelseye Cron] ${new Date().toISOString()} - Running scheduled job`);
+        logger.info('[Wheelseye Cron] Running scheduled job');
         fetchWheelseyeLocation();
     });
 
     cron.schedule('7,22,37,52 * * * *', () => {
-        console.log(`[Manitrack Cron] ${new Date().toISOString()} - Running scheduled job`);
+        logger.info('[Manitrack Cron] Running scheduled job');
         fetchManitrackLocation();
     });
 
