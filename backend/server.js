@@ -22,6 +22,7 @@ app.use(cors({
     "http://saralsamadhan.in",
     "https://saralsamadhan.in",
     "http://erp.saralsamadhan.in",
+    "https://cargoyaan.saralsamadhan.in",
     "https://erp.saralsamadhan.in",
     process.env.FRONTEND_URL
   ],
@@ -37,7 +38,7 @@ require('./config/db');
 
 // Start all GPS cron jobs
 const { initCronJobs } = require('./common/cronJobs');
-initCronJobs();
+// initCronJobs();
 
 
 // ✅ ROOT using process.cwd()
