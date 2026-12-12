@@ -1,6 +1,8 @@
 @echo off
+set ROOT=%~dp0
+
 echo Starting Backend...
-cd "backend"
+cd /d "%ROOT%backend"
 pm2 describe backend >nul 2>&1
 if %errorlevel% == 0 (
     pm2 restart backend
@@ -9,7 +11,7 @@ if %errorlevel% == 0 (
 )
 
 echo Starting Frontend...
-cd "..\frontend"
+cd /d "%ROOT%frontend"
 pm2 describe frontend >nul 2>&1
 if %errorlevel% == 0 (
     pm2 restart frontend
