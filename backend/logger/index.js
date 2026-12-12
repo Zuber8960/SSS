@@ -11,7 +11,8 @@ const transport = new winston.transports.DailyRotateFile({
     filename: 'error-%DATE%.log',
     datePattern: 'YYYY-MM-DD',
     level: 'error',
-    maxFiles: 10,         // keep only last 10 files
+    maxFiles: 10,
+    auditFile: path.join(LOG_DIR, 'audit.json'),
     zippedArchive: false,
     format: winston.format.combine(
         winston.format.timestamp({ format: 'YYYY-MM-DD HH:mm:ss' }),

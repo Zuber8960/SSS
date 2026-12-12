@@ -127,9 +127,6 @@ function initCronJobs() {
         fetchManitrackLocation();
     });
 
-    // Run once immediately on startup
-    fetchWheelseyeLocation();
-    fetchManitrackLocation();
 }
 
 module.exports = {
